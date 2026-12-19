@@ -455,15 +455,18 @@ impl ReaderApp {
             }
             return;
         }
-        if key == "[" {
-            self.open_prev_chapter();
-            ev.prevent_default();
-            return;
-        }
-        if key == "]" {
-            self.open_next_chapter();
-            ev.prevent_default();
-            return;
+        if !ev.shift_key() {
+            let code = ev.code();
+            if code == "BracketLeft" || key == "[" {
+                self.open_prev_chapter();
+                ev.prevent_default();
+                return;
+            }
+            if code == "BracketRight" || key == "]" {
+                self.open_next_chapter();
+                ev.prevent_default();
+                return;
+            }
         }
         if self.mode == Mode::Feed {
             return;
@@ -1080,9 +1083,15 @@ impl ReaderApp {
         if self.total_pages() == 0 || self.loading || self.error.is_some() || self.end_screen {
             return;
         }
+        if self.settings_open {
+            self.settings_open = false;
+            self.settings_appearance = false;
+        }
         self.page_jump_open = true;
         self.refresh_controls();
-        let _ = self.dom.page_jump_input.focus();
+        let opts = web_sys::FocusOptions::new();
+        opts.set_prevent_scroll(true);
+        let _ = self.dom.page_jump_input.focus_with_options(&opts);
         self.dom.page_jump_input.select();
     }
 
@@ -1101,6 +1110,7 @@ impl ReaderApp {
             return;
         };
         self.jump_to_page_number(num);
+        self.close_page_jump();
     }
 
     pub fn jump_from_range(&mut self) {
@@ -1168,8 +1178,8 @@ impl ReaderApp {
             self.stage_bg = Some(format!("preset:{preset}"));
         }
         self.persist();
-        self.refresh_shell_classes();
-        self.refresh_controls();
+        self.apply_appearance();
+        self.refresh_appearance_controls();
     }
 
     pub fn on_stage_color_input(&mut self) {
@@ -1177,27 +1187,33 @@ impl ReaderApp {
         if let Some(color) = parse_hex_color(&raw) {
             self.stage_bg = Some(color);
             self.persist();
-            self.refresh_shell_classes();
-            self.refresh_controls();
+            self.apply_appearance();
+            self.refresh_appearance_controls();
         }
     }
 
     pub fn on_stage_hex_change(&mut self) {
         let raw = self.dom.stage_hex.value();
-        if let Some(color) = parse_hex_color(&raw) {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            self.stage_bg = None;
+            self.persist();
+            self.apply_appearance();
+            self.refresh_appearance_controls();
+            return;
+        }
+        if let Some(color) = parse_hex_color(trimmed) {
             self.stage_bg = Some(color);
             self.persist();
-            self.refresh_shell_classes();
-            self.refresh_controls();
+            self.apply_appearance();
+            self.refresh_appearance_controls();
         } else {
-            // Невалидный ввод не применяем и возвращаем поле к текущему значению.
             let current = self
                 .stage_bg
                 .as_deref()
                 .filter(|value| value.starts_with('#'))
-                .map(str::to_string)
-                .unwrap_or_else(|| "#101010".to_string());
-            self.dom.stage_hex.set_value(&current);
+                .unwrap_or("");
+            self.dom.stage_hex.set_value(current);
         }
     }
 
@@ -1208,8 +1224,8 @@ impl ReaderApp {
         };
         self.stage_bg_alpha = value.min(100);
         self.persist();
-        self.refresh_shell_classes();
-        self.refresh_controls();
+        self.apply_appearance();
+        self.refresh_appearance_controls();
     }
 
     pub fn on_brightness_input(&mut self) {
@@ -1219,8 +1235,8 @@ impl ReaderApp {
         };
         self.page_brightness = value.clamp(60, 100);
         self.persist();
-        self.refresh_shell_classes();
-        self.refresh_controls();
+        self.apply_appearance();
+        self.refresh_appearance_controls();
     }
 
     pub fn reset_appearance_user(&mut self) {

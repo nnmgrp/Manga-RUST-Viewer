@@ -88,10 +88,14 @@ impl ReaderApp {
         } else {
             let _ = style.remove_property("--jump-halo");
         }
-        let _ = style.set_property(
-            "--page-brightness",
-            &format!("{:.2}", self.page_brightness as f64 / 100.0),
-        );
+        if self.page_brightness < 100 {
+            let _ = style.set_property(
+                "--page-filter",
+                &format!("brightness({:.2})", self.page_brightness as f64 / 100.0),
+            );
+        } else {
+            let _ = style.remove_property("--page-filter");
+        }
         let _ = style.set_property("--feed-max-w", self.feed_width.css());
     }
 
@@ -115,14 +119,14 @@ impl ReaderApp {
             set_class(&el, "active", active);
             let _ = el.set_attribute("aria-pressed", if active { "true" } else { "false" });
         }
-        let color_value = self
+        let hex_value = self
             .stage_bg
             .as_deref()
-            .filter(|value| value.starts_with('#'))
-            .unwrap_or("#101010")
-            .to_string();
-        self.dom.stage_color.set_value(&color_value);
-        self.dom.stage_hex.set_value(&color_value);
+            .filter(|value| value.starts_with('#'));
+        self.dom
+            .stage_color
+            .set_value(hex_value.unwrap_or("#101010"));
+        self.dom.stage_hex.set_value(hex_value.unwrap_or(""));
         self.dom
             .stage_alpha
             .set_value(&self.stage_bg_alpha.to_string());
@@ -799,7 +803,9 @@ impl ReaderApp {
 
     pub fn toggle_settings(&mut self) {
         self.settings_open = !self.settings_open;
-        if !self.settings_open {
+        if self.settings_open {
+            self.page_jump_open = false;
+        } else {
             self.settings_appearance = false;
         }
         self.refresh_controls();

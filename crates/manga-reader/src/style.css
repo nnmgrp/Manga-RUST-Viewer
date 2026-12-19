@@ -907,6 +907,10 @@ a {
   background: var(--panel-solid);
   box-shadow: var(--shadow-lg);
   animation: pop-in 0.16s ease both;
+  max-height: min(460px, calc(100vh - 84px));
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
 }
 
 @keyframes pop-in {
@@ -1216,7 +1220,7 @@ a {
 .single-img,
 .spread-img,
 .feed-img {
-  filter: brightness(var(--page-brightness, 1));
+  filter: var(--page-filter, none);
 }
 
 .mode-single .single-view {
