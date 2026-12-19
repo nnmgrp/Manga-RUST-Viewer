@@ -1,4 +1,5 @@
 use super::*;
+use crate::dom::set_class;
 
 impl ReaderApp {
     pub fn container_width(&self) -> i32 {
@@ -412,6 +413,11 @@ impl ReaderApp {
             return;
         }
         let key = ev.key();
+        if key == "Escape" && self.page_jump_open {
+            self.close_page_jump();
+            ev.prevent_default();
+            return;
+        }
         if self.chapters_open {
             if key == "Escape" {
                 self.close_chapters();
@@ -447,6 +453,16 @@ impl ReaderApp {
                 }
                 ev.prevent_default();
             }
+            return;
+        }
+        if key == "[" {
+            self.open_prev_chapter();
+            ev.prevent_default();
+            return;
+        }
+        if key == "]" {
+            self.open_next_chapter();
+            ev.prevent_default();
             return;
         }
         if self.mode == Mode::Feed {
@@ -542,7 +558,9 @@ impl ReaderApp {
                 return;
             }
         }
-        let _ = self.host.focus();
+        let opts = web_sys::FocusOptions::new();
+        opts.set_prevent_scroll(true);
+        let _ = self.host.focus_with_options(&opts);
     }
 
     pub fn on_stage_pointer_down(&mut self, ev: &PointerEvent, mode: Mode) {
@@ -674,6 +692,9 @@ impl ReaderApp {
     }
 
     pub fn set_chrome_mode_user(&mut self, mode: ChromeMode) {
+        if self.mode == Mode::Double {
+            return;
+        }
         if self.chrome_mode == mode {
             return;
         }
@@ -732,18 +753,18 @@ impl ReaderApp {
         }
         self.chrome_token = self.chrome_token.wrapping_add(1);
         let token = self.chrome_token;
-        let Some(rc) = self.self_ref.upgrade() else {
-            return;
-        };
+        let weak = self.self_ref.clone();
         self.chrome_timer = dom::TimeoutGuard::new(ms, move || {
-            if let Ok(mut app) = rc.try_borrow_mut() {
-                if app.chrome_token == token
-                    && app.is_chrome_overlay()
-                    && !app.chrome_pointer_in_zone
-                    && !app.chrome_pinned_open()
-                {
-                    app.chrome_hidden = true;
-                    app.refresh_shell_classes();
+            if let Some(rc) = weak.upgrade() {
+                if let Ok(mut app) = rc.try_borrow_mut() {
+                    if app.chrome_token == token
+                        && app.is_chrome_overlay()
+                        && !app.chrome_pointer_in_zone
+                        && !app.chrome_pinned_open()
+                    {
+                        app.chrome_hidden = true;
+                        app.refresh_shell_classes();
+                    }
                 }
             }
         });
@@ -754,34 +775,6 @@ impl ReaderApp {
         self.chrome_hidden = true;
         self.chrome_token = self.chrome_token.wrapping_add(1);
         self.refresh_shell_classes();
-    }
-
-    pub fn show_chrome_for_hover(&mut self) {
-        if self.end_screen {
-            return;
-        }
-        self.chrome_timer = None;
-        self.chrome_hidden = false;
-        self.chrome_token = self.chrome_token.wrapping_add(1);
-        self.refresh_shell_classes();
-    }
-
-    pub fn on_chrome_header_enter(&mut self, ev: &PointerEvent) {
-        if ev.pointer_type() != "mouse" || self.end_screen {
-            return;
-        }
-        if !self.is_chrome_overlay() {
-            return;
-        }
-        self.chrome_pointer_in_zone = true;
-        self.show_chrome_for_hover();
-    }
-
-    pub fn on_chrome_header_leave(&mut self, ev: &PointerEvent) {
-        if ev.pointer_type() != "mouse" {
-            return;
-        }
-        self.schedule_chrome_hide_delay(CHROME_HIDE_DELAY_MS);
     }
 
     pub fn show_chrome(&mut self, auto_hide: bool) {
@@ -983,6 +976,265 @@ impl ReaderApp {
 
 const TYPING_SELECTOR: &str =
     "input, textarea, select, [contenteditable]:not([contenteditable=\"false\"])";
+
+impl ReaderApp {
+    pub fn refresh_page_jump(&mut self) {
+        let total = self.total_pages();
+        let visible = total > 0 && !self.loading && self.error.is_none() && !self.end_screen;
+        if !visible {
+            self.page_jump_open = false;
+        }
+        set_hidden(&self.dom.page_jump_wrap, !visible);
+        set_hidden(&self.dom.page_jump_pop, !self.page_jump_open);
+        set_class(&self.dom.page_jump, "open", self.page_jump_open);
+        let _ = self.dom.page_jump.set_attribute(
+            "aria-expanded",
+            if self.page_jump_open { "true" } else { "false" },
+        );
+        if total == 0 {
+            set_text(&self.dom.page_jump_face, "– / –");
+            set_text(&self.dom.page_jump_total, "–");
+            return;
+        }
+        let (face, cur_one_based) = if self.mode == Mode::Double {
+            if let Some(spread) = self.spreads.get(self.spread_index) {
+                let start = spread.pages.first().copied().unwrap_or(0) + 1;
+                let end = spread.pages.last().copied().unwrap_or(0) + 1;
+                let label = if start == end {
+                    format!("{start} / {total}")
+                } else {
+                    format!("{start}–{end} / {total}")
+                };
+                (label, start)
+            } else {
+                let cur = self.current_page.min(total - 1) + 1;
+                (format!("{cur} / {total}"), cur)
+            }
+        } else {
+            let cur = (self.current_page + 1).min(total);
+            (format!("{cur} / {total}"), cur)
+        };
+        set_text(&self.dom.page_jump_face, &face);
+        set_text(&self.dom.page_jump_total, &total.to_string());
+        let _ = self.dom.page_jump_input.set_attribute("min", "1");
+        let _ = self
+            .dom
+            .page_jump_input
+            .set_attribute("max", &total.to_string());
+        let _ = self.dom.page_jump_range.set_attribute("min", "1");
+        let _ = self
+            .dom
+            .page_jump_range
+            .set_attribute("max", &total.to_string());
+        self.dom
+            .page_jump_input
+            .set_value(&cur_one_based.to_string());
+        self.dom
+            .page_jump_range
+            .set_value(&cur_one_based.to_string());
+        self.refresh_page_jump_grid(total, cur_one_based);
+    }
+
+    fn refresh_page_jump_grid(&mut self, total: usize, current: usize) {
+        let grid = self.dom.page_jump_grid.clone();
+        if grid.child_element_count() as usize != total {
+            grid.set_inner_html("");
+            for idx in 0..total {
+                let item = dom::button("page-jump-num");
+                set_text(&item, &(idx + 1).to_string());
+                let _ = item.set_attribute("data-page", &idx.to_string());
+                let _ = grid.append_child(&item);
+            }
+        }
+        let active_index = current.saturating_sub(1);
+        for (idx, el) in qsa(&grid, ".page-jump-num").into_iter().enumerate() {
+            let active = idx == active_index;
+            set_class(&el, "active", active);
+            let _ = el.set_attribute("aria-current", if active { "page" } else { "false" });
+        }
+        if self.page_jump_open && total > 0 {
+            // Прокручиваем только сетку (без scrollIntoView, чтобы не задеть
+            // прокрутку сцены/страницы хоста): 5 колонок, ячейка 28px + gap 4px.
+            let row = (active_index / 5) as i32;
+            let row_h = 32;
+            let top = row * row_h;
+            let view_top = grid.scroll_top();
+            let view_h = grid.client_height();
+            if top < view_top {
+                grid.set_scroll_top(top);
+            } else if view_h > 0 && top + row_h > view_top + view_h {
+                grid.set_scroll_top(top + row_h - view_h);
+            }
+        }
+    }
+
+    pub fn toggle_page_jump(&mut self) {
+        if self.page_jump_open {
+            self.close_page_jump();
+        } else {
+            self.open_page_jump();
+        }
+    }
+
+    pub fn open_page_jump(&mut self) {
+        if self.total_pages() == 0 || self.loading || self.error.is_some() || self.end_screen {
+            return;
+        }
+        self.page_jump_open = true;
+        self.refresh_controls();
+        let _ = self.dom.page_jump_input.focus();
+        self.dom.page_jump_input.select();
+    }
+
+    pub fn close_page_jump(&mut self) {
+        if !self.page_jump_open {
+            return;
+        }
+        self.page_jump_open = false;
+        self.refresh_controls();
+        self.focus_host_if_safe();
+    }
+
+    pub fn commit_page_jump_input(&mut self) {
+        let raw = self.dom.page_jump_input.value();
+        let Ok(num) = raw.trim().parse::<usize>() else {
+            return;
+        };
+        self.jump_to_page_number(num);
+    }
+
+    pub fn jump_from_range(&mut self) {
+        let raw = self.dom.page_jump_range.value();
+        let Ok(num) = raw.trim().parse::<usize>() else {
+            return;
+        };
+        self.jump_to_page_number(num);
+    }
+
+    pub fn jump_to_page_index_and_close(&mut self, index: usize) {
+        self.scroll_page_jump_to(index);
+        self.close_page_jump();
+    }
+
+    fn jump_to_page_number(&mut self, one_based: usize) {
+        let total = self.total_pages();
+        if total == 0 {
+            return;
+        }
+        let idx = one_based.clamp(1, total) - 1;
+        self.scroll_page_jump_to(idx);
+    }
+
+    fn scroll_page_jump_to(&mut self, index: usize) {
+        let total = self.total_pages();
+        if total == 0 {
+            return;
+        }
+        let idx = index.min(total - 1);
+        self.go_to_page(idx);
+        self.refresh_controls();
+    }
+
+    pub fn open_settings_appearance(&mut self) {
+        self.settings_appearance = true;
+        self.refresh_controls();
+    }
+
+    pub fn back_to_settings_main(&mut self) {
+        if !self.settings_appearance {
+            return;
+        }
+        self.settings_appearance = false;
+        self.refresh_controls();
+    }
+
+    pub fn set_feed_width_user(&mut self, width: FeedWidth) {
+        if self.feed_width == width {
+            return;
+        }
+        self.feed_width = width;
+        self.persist();
+        self.refresh_shell_classes();
+        self.refresh_controls();
+    }
+
+    pub fn set_stage_preset_user(&mut self, preset: &str) {
+        if preset == "default" {
+            self.stage_bg = None;
+        } else {
+            if stage_preset_gradient(preset).is_none() {
+                return;
+            }
+            self.stage_bg = Some(format!("preset:{preset}"));
+        }
+        self.persist();
+        self.refresh_shell_classes();
+        self.refresh_controls();
+    }
+
+    pub fn on_stage_color_input(&mut self) {
+        let raw = self.dom.stage_color.value();
+        if let Some(color) = parse_hex_color(&raw) {
+            self.stage_bg = Some(color);
+            self.persist();
+            self.refresh_shell_classes();
+            self.refresh_controls();
+        }
+    }
+
+    pub fn on_stage_hex_change(&mut self) {
+        let raw = self.dom.stage_hex.value();
+        if let Some(color) = parse_hex_color(&raw) {
+            self.stage_bg = Some(color);
+            self.persist();
+            self.refresh_shell_classes();
+            self.refresh_controls();
+        } else {
+            // Невалидный ввод не применяем и возвращаем поле к текущему значению.
+            let current = self
+                .stage_bg
+                .as_deref()
+                .filter(|value| value.starts_with('#'))
+                .map(str::to_string)
+                .unwrap_or_else(|| "#101010".to_string());
+            self.dom.stage_hex.set_value(&current);
+        }
+    }
+
+    pub fn on_stage_alpha_input(&mut self) {
+        let raw = self.dom.stage_alpha.value();
+        let Ok(value) = raw.trim().parse::<u8>() else {
+            return;
+        };
+        self.stage_bg_alpha = value.min(100);
+        self.persist();
+        self.refresh_shell_classes();
+        self.refresh_controls();
+    }
+
+    pub fn on_brightness_input(&mut self) {
+        let raw = self.dom.brightness.value();
+        let Ok(value) = raw.trim().parse::<u8>() else {
+            return;
+        };
+        self.page_brightness = value.clamp(60, 100);
+        self.persist();
+        self.refresh_shell_classes();
+        self.refresh_controls();
+    }
+
+    pub fn reset_appearance_user(&mut self) {
+        self.stage_bg = None;
+        self.stage_bg_alpha = 100;
+        self.page_brightness = 100;
+        if matches!(self.theme, Theme::Sepia | Theme::Amoled) {
+            self.theme = Theme::Auto;
+        }
+        self.persist();
+        self.refresh_shell_classes();
+        self.refresh_controls();
+    }
+}
 
 /// Событие пришло из поля ввода? Слушатель keydown висит на `window`, а события
 /// из Shadow DOM ретаргетируются к хосту `<manga-reader>`, поэтому `ev.target()`

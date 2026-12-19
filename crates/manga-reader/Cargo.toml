@@ -1,6 +1,6 @@
 [package]
 name = "manga-reader"
-version.workspace = true
+version = "0.2.3"
 edition.workspace = true
 license.workspace = true
 
@@ -39,6 +39,8 @@ features = [
   "PointerEvent",
   "KeyboardEvent",
   "WheelEvent",
+  "FocusOptions",
+  "HtmlInputElement",
   "DomRect",
   "CssStyleDeclaration",
   "DomTokenList",

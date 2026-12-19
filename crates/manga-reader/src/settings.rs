@@ -21,6 +21,14 @@ pub struct StoredSettings {
     pub comments_tab: Option<String>,
     #[serde(default)]
     pub chrome: Option<String>,
+    #[serde(default)]
+    pub stage_bg: Option<String>,
+    #[serde(default)]
+    pub stage_bg_alpha: Option<u8>,
+    #[serde(default)]
+    pub page_brightness: Option<u8>,
+    #[serde(default)]
+    pub feed_width: Option<String>,
 }
 
 pub fn load() -> StoredSettings {

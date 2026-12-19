@@ -129,6 +129,14 @@ pub fn set_pressed(el: &HtmlElement, on: bool) {
     set_class(el, "active", on);
 }
 
+pub fn set_disabled(el: &HtmlElement, disabled: bool) {
+    if disabled {
+        let _ = el.set_attribute("disabled", "");
+    } else {
+        let _ = el.remove_attribute("disabled");
+    }
+}
+
 /// Один запланированный setTimeout. При замене или сбросе отменяет
 /// таймер и освобождает замыкание — замыкание не удерживает
 /// `Rc<RefCell<ReaderApp>>` после отключения элемента.

@@ -499,6 +499,9 @@ impl ReaderApp {
         set_hidden(&self.dom.cp_compose, !compose_available);
         let page_tab_hidden =
             self.comments_api.is_some() || (self.mode == Mode::Feed && self.is_flow_layout());
+        let page_tab_hidden_changed = self.comments_page_tab_hidden != page_tab_hidden;
+        self.comments_page_tab_hidden = page_tab_hidden;
+        set_hidden(&self.dom.cp_tabs_wrap, page_tab_hidden);
         for (tab, btn) in &self.dom.cp_tabs {
             set_hidden(btn, *tab == CommentsTab::Page && page_tab_hidden);
             let active = if page_tab_hidden {
@@ -571,6 +574,16 @@ impl ReaderApp {
         } else {
             set_hidden(&self.dom.cp_pending, true);
         }
+
+        // При смене доступности вкладок (вход/выход из ленты в layout-flow) пустое
+        // состояние могло упоминать скрытую «К странице» — перерисовываем список.
+        if page_tab_hidden_changed
+            && self.comments_open
+            && self.comments_loaded
+            && self.mode != Mode::Double
+        {
+            self.render_comments_list();
+        }
     }
 
     pub fn render_comments_list(&mut self) {
@@ -626,10 +639,16 @@ impl ReaderApp {
                 }
                 CommentsTab::Chapter => {
                     set_text(&title, "Обсуждение главы пустое");
-                    set_text(
-                        &text,
-                        "Здесь собраны общие комментарии к главе. Загляните на вкладку «К странице», чтобы обсудить конкретный кадр.",
-                    );
+                    let page_tab_hidden = self.comments_api.is_some()
+                        || (self.mode == Mode::Feed && self.is_flow_layout());
+                    if page_tab_hidden {
+                        set_text(&text, "Пока нет комментариев к этой главе. Будьте первым!");
+                    } else {
+                        set_text(
+                            &text,
+                            "Здесь собраны общие комментарии к главе. Загляните на вкладку «К странице», чтобы обсудить конкретный кадр.",
+                        );
+                    }
                 }
             }
             let _ = empty.append_child(&ic);
@@ -676,28 +695,23 @@ impl ReaderApp {
             match avatar_url {
                 Some(url) if !comment.deleted => {
                     let img = dom::img("");
-                    img.set_src(&url);
                     img.set_alt("");
-                    img.set_attribute("referrerpolicy", "no-referrer").ok();
-                    img.set_attribute("loading", "lazy").ok();
+                    let _ = img.set_attribute("referrerpolicy", "no-referrer");
+                    let _ = img.set_attribute("loading", "lazy");
                     let _ = avatar.append_child(&img);
                     // Битый URL/недоступный сервер → цветной квадрат с инициалом.
-                    let rc = self.self_ref.clone();
+                    // Слушатель вешается строго до set_src, чтобы ошибка не
+                    // проскочила мимо обработчика.
                     let author = comment.author.clone();
                     let avatar_el = avatar.clone();
-                    let img_el = img.clone();
                     self.comments_listeners
                         .push(&img, "error", move |_ev: web_sys::Event| {
-                            if let Some(rc) = rc.upgrade() {
-                                if let Ok(mut app) = rc.try_borrow_mut() {
-                                    app.apply_avatar_fallback(&avatar_el, &author);
-                                }
-                            }
-                            let _ = img_el.remove();
+                            apply_avatar_fallback(&avatar_el, &author);
                         });
+                    img.set_src(&url);
                 }
                 _ => {
-                    self.apply_avatar_fallback(&avatar, &comment.author);
+                    apply_avatar_fallback(&avatar, &comment.author);
                 }
             }
 
@@ -1455,22 +1469,24 @@ impl ReaderApp {
                 .map(|val| (self.comments_csrf_header.clone(), val.clone())),
         }
     }
+}
 
-    /// Фолбэк аватарки: цветной квадрат с инициалом (на стабильной палитре).
-    pub(crate) fn apply_avatar_fallback(&mut self, avatar: &HtmlElement, author: &str) {
-        avatar.set_inner_html("");
-        let palette_index = stable_hash(author) % 6;
-        let _ = avatar
-            .class_list()
-            .add_1(&format!("avatar-{palette_index}"));
-        let initial = author
-            .trim()
-            .chars()
-            .next()
-            .map(|c| c.to_uppercase().collect::<String>())
-            .unwrap_or_else(|| "?".to_string());
-        set_text(avatar, &initial);
-    }
+/// Фолбэк аватарки: цветной квадрат с инициалом (на стабильной палитре).
+/// Свободная функция: вызывается и при отсутствии URL, и из error-слушателя
+/// без заимствования `ReaderApp`. `set_inner_html("")` сам убирает битый <img>.
+fn apply_avatar_fallback(avatar: &HtmlElement, author: &str) {
+    avatar.set_inner_html("");
+    let palette_index = stable_hash(author) % 6;
+    let _ = avatar
+        .class_list()
+        .add_1(&format!("avatar-{palette_index}"));
+    let initial = author
+        .trim()
+        .chars()
+        .next()
+        .map(|c| c.to_uppercase().collect::<String>())
+        .unwrap_or_else(|| "?".to_string());
+    set_text(avatar, &initial);
 }
 
 fn api_base_and_auth(rc: &Rc<RefCell<ReaderApp>>) -> Result<(String, ApiAuth), String> {

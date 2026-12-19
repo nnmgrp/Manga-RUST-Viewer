@@ -1,3 +1,109 @@
+# Изменения Manga-RUST-Viewer (v0.2.2 → v0.2.3)
+
+Дата: 2026-12-19. Все пункты проверены компиляцией (`cargo check --workspace`, 0 предупреждений),
+полной сборкой (`trunk build --release`, `embed-loader`) и живым смоук-тестом в браузере.
+
+## Часть 1. Фиксы после ревью v0.2.2
+
+### F1. Фокус клавиатуры без прокрутки страницы хоста
+
+- `apply_manifest()` вызывает `focus_host_if_safe()` сразу после `reveal_chrome_after_manifest()`;
+  из `reveal_chrome_after_manifest()` вызов убран (ранний `return` при не-overlay больше не
+  обрезает возврат фокуса в `chrome="pinned"` и на узких экранах `layout-flow`).
+- `focus_host_if_safe()` использует `FocusOptions { preventScroll: true }` и
+  `focus_with_options` (в `web-sys` подключена фича `FocusOptions`).
+
+### F2. Порядок инициализации и фолбэк аватарок
+
+- `apply_avatar_fallback(avatar, author)` — свободная функция (не метод `&mut self`).
+- В `render_comments_list()` атрибуты `alt`, `referrerpolicy="no-referrer"`, `loading="lazy"`
+  и слушатель `error` вешаются строго до `img.set_src(&url)`; в колбэке фолбэк вызывается
+  напрямую без `try_borrow_mut()`, `set_inner_html("")` сам удаляет битый `<img>`.
+
+### F3. Разрыв Rc-цикла в таймере шапки и удаление дублей
+
+- `schedule_chrome_hide_delay()` передаёт в `TimeoutGuard` слабую ссылку (`self_ref.clone()`)
+  и поднимает её через `weak.upgrade()`.
+- Удалены дублирующие `on_chrome_header_enter` / `on_chrome_header_leave` и их слушатели
+  на `refs.top` (покрыты `pointermove` / `pointerleave` на `.mr-app`); неиспользуемые
+  `show_chrome_for_hover` и `DomRefs.top` удалены.
+
+### F4. Настоящая блокировка кнопок «Верхняя панель» в режиме Double
+
+- В `refresh_controls()` кнопкам `chrome_opts` в Double выставляется реальный `disabled=""`
+  (в остальных режимах снимается); `set_chrome_mode_user()` делает ранний выход в Double.
+- CSS: `.seg-btn:disabled { opacity: .45; cursor: not-allowed; pointer-events: none; }`.
+
+### F5. Изоляция `--mrv-*` по темам
+
+- `[data-theme="dark"]` и `@media (prefers-color-scheme: dark) { .mr-root[data-theme="auto"] }`
+  читают только `var(--mrv-dark-*, …)`; `[data-theme="sepia"]` — `var(--mrv-sepia-*, …)`;
+  `[data-theme="amoled"]` — `var(--mrv-amoled-*, …)`.
+- Акцентные переменные (`--accent`, `--accent-strong`, `--accent-soft`, `--accent-contrast`)
+  сохраняют фолбэк на общий `--mrv-accent*` во всех темах. Светлые `--mrv-bg` / `--mrv-text`
+  больше не перекрашивают Dark/Sepia/AMOLED.
+
+## Часть 2. Новые возможности v0.2.3
+
+### B1. Счётчик и переход на страницу в левом нижнем углу
+
+- Счётчик страниц убран из `.mr-top`; в `.mr-stage` добавлен `.page-jump-wrap` с кнопкой
+  `.page-jump` и поповером `.page-jump-pop` (поле номера + `/ total`, кнопка «Перейти»,
+  ползунок с живым переходом, сетка номеров 5 колонок с подсветкой активной и прокруткой
+  к ней). Скрывается при `total_pages() == 0`, загрузке, ошибке и экране конца главы.
+- Кнопка расширена `padding: 5px`; `.page-jump-face` без рамки/фона с контуром в цвет сцены
+  (`-webkit-text-stroke` / `text-shadow` от `--jump-halo`), при наведении/фокусе/открытии —
+  капсула на `--nav-bg`. При кастомном фоне сцены задаётся
+  `--jump-halo: color-mix(in srgb, var(--stage) 82%, transparent)`.
+- `pointerdown`/`click` внутри `.page-jump-wrap`/`.page-jump-pop` вызывают `stop_propagation()`;
+  закрытие — по клику вне, `Esc` (в т.ч. из поля ввода) и выбору номера в сетке; после закрытия
+  `focus_host_if_safe()`. Переход: `go_to_page(idx)` — Single/Feed/Double через разворот с нужной
+  страницей.
+
+### B2. Капсула глав `‹ Глава N ›` и горячие клавиши `[` / `]`
+
+- В `.tb-left` бейдж главы и отдельная кнопка ≡ заменены капсулой `.chapter-capsule`:
+  `‹` (`.ch-nav-prev`), центральная `.chapters-toggle` с текстом `chapterLabel` и иконкой списка,
+  `›` (`.ch-nav-next`). При `chapters.len() < 2` стрелки скрыты; на первой/последней главе —
+  `disabled`. Центральная кнопка без списка глав показывает только подпись.
+- `chapters.rs`: `prev_chapter(&self) -> Option<ChapterEntry>` и `open_prev_chapter()`
+  симметрично `next_chapter()`; `refresh_chapters_ui()` обновляет состояние капсулы.
+- В `on_key_down` добавлены `[` (предыдущая глава) и `]` (следующая) вне полей ввода и без
+  модификаторов; на узкой ширине подпись капсулы обрезается по `text-overflow: ellipsis`.
+
+### B3. Настройки в стиле Zen: ⚙ → «Оформление», яркость и ширина ленты
+
+- Основной экран `.sp-main`: «Тема» снова 3 кнопки (Авто, Светлая, Тёмная) и кнопка-шестерёнка
+  `.sp-appearance-btn` с акцентной точкой `.has-custom` (сепия/AMOLED, кастомный фон сцены,
+  яркость < 100%); секция «Ширина ленты» (720px / 960px / 100%) видна только в режиме ленты и
+  задаёт `--feed-max-w` для `.feed-track` / `.feed-end-page`.
+- Вложенный экран `.sp-appearance` внутри того же `.settings-pop` (кнопка «← Оформление»,
+  сброс на `.sp-main` при закрытии поповера): переключатель Сепия / AMOLED; фон сцены — цвет
+  `<input type="color">` + строго валидируемый hex `#RRGGBB`, сетка 8 градиентов
+  (midnight, ocean, forest, plum, amber, slate, graphite, crimson) + «По умолчанию», ползунок
+  интенсивности 0–100% (шаг 5); яркость страниц 60–100% (шаг 5, `--page-brightness` →
+  `filter: brightness()` только у `.single-img`, `.spread-img`, `.feed-img`); кнопка
+  «Сбросить оформление».
+- Фон сцены реализован через `.mr-stage::before` (`--stage-custom`, `--stage-custom-alpha`),
+  содержимое сцены выше (`z-index: 1`).
+- `settings.rs`: новые поля `stageBg` (`"preset:<id>"` / `"#rrggbb"`), `stageBgAlpha` (0–100),
+  `pageBrightness` (60–100), `feedWidth` (`narrow` | `standard` | `full`) с `#[serde(default)]`.
+
+### B4. Чистка панели комментариев в API-режиме
+
+- При `page_tab_hidden` (API-комментарии или Flow в ленте) скрывается весь контейнер `.cp-tabs`.
+- Пустое состояние вкладки «К главе» при скрытой вкладке «К странице» выводит текст
+  «Пока нет комментариев к этой главе. Будьте первым!».
+
+## Версия и документация
+
+- Версия пакета `manga-reader` — `0.2.3`.
+- README: атрибуты `chrome` и `theme` (`sepia`, `amoled`), таблица `--mrv-*` с разделением
+  на `--mrv-dark-*` / `--mrv-sepia-*` / `--mrv-amoled-*`, горячие клавиши `[` / `]`,
+  переход к странице.
+
+---
+
 # Изменения Manga-RUST-Viewer (v0.2.1 → v0.2.2)
 
 Дата: 2026-12-19. Все пункты проверены компиляцией (`cargo check --workspace`, 0 предупреждений),

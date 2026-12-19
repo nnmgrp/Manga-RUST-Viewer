@@ -151,6 +151,115 @@ impl Theme {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FeedWidth {
+    Narrow,
+    Standard,
+    Full,
+}
+
+impl FeedWidth {
+    fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "narrow" | "720" | "720px" => Some(Self::Narrow),
+            "standard" | "960" | "960px" => Some(Self::Standard),
+            "full" | "100%" | "100" => Some(Self::Full),
+            _ => None,
+        }
+    }
+
+    fn css(self) -> &'static str {
+        match self {
+            Self::Narrow => "720px",
+            Self::Standard => "960px",
+            Self::Full => "100%",
+        }
+    }
+
+    fn stored(self) -> &'static str {
+        match self {
+            Self::Narrow => "narrow",
+            Self::Standard => "standard",
+            Self::Full => "full",
+        }
+    }
+}
+
+/// Пресеты фона сцены: (id, подпись, CSS-градиент).
+const STAGE_PRESETS: &[(&str, &str, &str)] = &[
+    (
+        "midnight",
+        "Полночь",
+        "linear-gradient(160deg, #0b1026 0%, #16204a 55%, #0a0d18 100%)",
+    ),
+    (
+        "ocean",
+        "Океан",
+        "linear-gradient(160deg, #0a2233 0%, #123b52 55%, #071723 100%)",
+    ),
+    (
+        "forest",
+        "Лес",
+        "linear-gradient(160deg, #0e2318 0%, #1c3a29 55%, #0a1610 100%)",
+    ),
+    (
+        "plum",
+        "Слива",
+        "linear-gradient(160deg, #24102e 0%, #3a1a4a 55%, #160a1d 100%)",
+    ),
+    (
+        "amber",
+        "Янтарь",
+        "linear-gradient(160deg, #2a1a0a 0%, #473014 55%, #1a1006 100%)",
+    ),
+    (
+        "slate",
+        "Сланец",
+        "linear-gradient(160deg, #1a1e26 0%, #2b323f 55%, #12151c 100%)",
+    ),
+    (
+        "graphite",
+        "Графит",
+        "linear-gradient(160deg, #15161a 0%, #26282e 55%, #0d0e11 100%)",
+    ),
+    (
+        "crimson",
+        "Багрянец",
+        "linear-gradient(160deg, #2a0d14 0%, #4a1622 55%, #18080d 100%)",
+    ),
+];
+
+fn stage_preset_gradient(id: &str) -> Option<&'static str> {
+    STAGE_PRESETS
+        .iter()
+        .find(|(preset_id, _, _)| *preset_id == id)
+        .map(|(_, _, gradient)| *gradient)
+}
+
+/// Строгий разбор цвета: только 6-значный hex `#RRGGBB` (регистр любой).
+/// Возвращает нормализованное значение в нижнем регистре — никакого
+/// произвольного CSS из пользовательского ввода.
+fn parse_hex_color(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.len() != 7 || !trimmed.starts_with('#') {
+        return None;
+    }
+    if !trimmed[1..].bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(trimmed.to_ascii_lowercase())
+}
+
+/// Нормализация `stageBg` из настроек: `preset:<id>` (только известные id)
+/// или цвет `#rrggbb`.
+fn normalize_stage_bg(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if let Some(id) = trimmed.strip_prefix("preset:") {
+        return stage_preset_gradient(id).map(|_| format!("preset:{id}"));
+    }
+    parse_hex_color(trimmed)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Direction {
     Rtl,
     Ltr,
@@ -339,17 +448,18 @@ pub struct DomRefs {
     pub app: HtmlElement,
     pub main: HtmlElement,
     pub comments_panel: HtmlElement,
-    pub top: HtmlElement,
     pub chapters_toggle: HtmlElement,
+    pub chapters_toggle_icon: HtmlElement,
+    pub chapter_capsule: HtmlElement,
+    pub chapter_capsule_label: HtmlElement,
+    pub ch_nav_prev: HtmlElement,
+    pub ch_nav_next: HtmlElement,
     pub chapters_sheet: HtmlElement,
     pub chapters_scrim: HtmlElement,
     pub chapters_list: HtmlElement,
     pub chapters_close: HtmlElement,
     pub series: HtmlElement,
     pub chapter_title: HtmlElement,
-    pub chapter_badge: HtmlElement,
-    pub page_current: HtmlElement,
-    pub page_total: HtmlElement,
     pub progress_fill: HtmlElement,
     pub mode_btns: Vec<(Mode, HtmlElement)>,
     pub fit_btns: Vec<(Fit, HtmlElement)>,
@@ -358,11 +468,34 @@ pub struct DomRefs {
     pub settings_toggle: HtmlElement,
     pub settings_wrap: HtmlElement,
     pub settings_pop: HtmlElement,
+    pub settings_main: HtmlElement,
+    pub settings_appearance: HtmlElement,
+    pub sp_appearance_btn: HtmlElement,
+    pub sp_back_btn: HtmlElement,
+    pub stage_color: web_sys::HtmlInputElement,
+    pub stage_hex: web_sys::HtmlInputElement,
+    pub stage_alpha: web_sys::HtmlInputElement,
+    pub stage_alpha_val: HtmlElement,
+    pub stage_presets: HtmlElement,
+    pub brightness: web_sys::HtmlInputElement,
+    pub brightness_val: HtmlElement,
+    pub reset_appearance_btn: HtmlElement,
+    pub feed_width_section: HtmlElement,
+    pub feed_width_opts: Vec<(FeedWidth, HtmlElement)>,
     pub theme_opts: Vec<(Theme, HtmlElement)>,
     pub chrome_opts: Vec<(ChromeMode, HtmlElement)>,
     pub layout_opts: Vec<(CommentsLayout, HtmlElement)>,
     pub dir_opts: Vec<(Direction, HtmlElement)>,
     pub dir_hint: HtmlElement,
+    pub page_jump_wrap: HtmlElement,
+    pub page_jump: HtmlElement,
+    pub page_jump_face: HtmlElement,
+    pub page_jump_pop: HtmlElement,
+    pub page_jump_input: web_sys::HtmlInputElement,
+    pub page_jump_total: HtmlElement,
+    pub page_jump_go: HtmlElement,
+    pub page_jump_range: web_sys::HtmlInputElement,
+    pub page_jump_grid: HtmlElement,
     pub single_view: HtmlElement,
     pub single_viewport: HtmlElement,
     pub single_img: HtmlImageElement,
@@ -383,6 +516,7 @@ pub struct DomRefs {
     pub toast: HtmlElement,
     pub cp_total: HtmlElement,
     pub cp_close: HtmlElement,
+    pub cp_tabs_wrap: HtmlElement,
     pub cp_tabs: Vec<(CommentsTab, HtmlElement)>,
     pub cp_context: HtmlElement,
     pub cp_pending: HtmlElement,
@@ -491,6 +625,7 @@ pub struct ReaderApp {
     pub comments_open: bool,
     pub comments_thread_page: usize,
     pub pending_page: Option<usize>,
+    pub comments_page_tab_hidden: bool,
     pub comments_scroll_mem: HashMap<usize, i32>,
     pub chapter_scroll: i32,
     pub likes: HashSet<String>,
@@ -503,6 +638,12 @@ pub struct ReaderApp {
     pub chrome_pointer_in_zone: bool,
     pub chrome_hidden: bool,
     pub chrome_token: u32,
+    pub page_jump_open: bool,
+    pub settings_appearance: bool,
+    pub stage_bg: Option<String>,
+    pub stage_bg_alpha: u8,
+    pub page_brightness: u8,
+    pub feed_width: FeedWidth,
     pub feed_pages: Vec<FeedPage>,
     pub feed_current: usize,
     pub feed_raf_pending: bool,
@@ -578,6 +719,14 @@ impl ReaderApp {
             .and_then(ChromeMode::parse)
             .or_else(|| stored.chrome.as_deref().and_then(ChromeMode::parse))
             .unwrap_or(ChromeMode::Auto);
+        let stage_bg = stored.stage_bg.as_deref().and_then(normalize_stage_bg);
+        let stage_bg_alpha = stored.stage_bg_alpha.unwrap_or(100).min(100);
+        let page_brightness = stored.page_brightness.unwrap_or(100).clamp(60, 100);
+        let feed_width = stored
+            .feed_width
+            .as_deref()
+            .and_then(FeedWidth::parse)
+            .unwrap_or(FeedWidth::Standard);
         let explicit_mode = get("mode").as_deref().and_then(Mode::parse);
         let explicit_direction = get("direction").as_deref().and_then(Direction::parse);
         let explicit_comments_open = get("comments").and_then(|value| match value.as_str() {
@@ -707,6 +856,7 @@ impl ReaderApp {
             comments_open,
             comments_thread_page: 0,
             pending_page: None,
+            comments_page_tab_hidden: false,
             comments_scroll_mem: HashMap::new(),
             chapter_scroll: 0,
             likes: HashSet::new(),
@@ -719,6 +869,12 @@ impl ReaderApp {
             chrome_pointer_in_zone: false,
             chrome_hidden: false,
             chrome_token: 0,
+            page_jump_open: false,
+            settings_appearance: false,
+            stage_bg,
+            stage_bg_alpha,
+            page_brightness,
+            feed_width,
             feed_pages: Vec::new(),
             feed_current: 0,
             feed_raf_pending: false,
@@ -767,6 +923,10 @@ impl ReaderApp {
             comments_open: Some(self.comments_open),
             comments_tab: Some(self.comments_tab.stored().to_string()),
             chrome: Some(self.chrome_mode.stored().to_string()),
+            stage_bg: self.stage_bg.clone(),
+            stage_bg_alpha: Some(self.stage_bg_alpha),
+            page_brightness: Some(self.page_brightness),
+            feed_width: Some(self.feed_width.stored().to_string()),
         }
     }
 
@@ -1047,8 +1207,8 @@ impl ReaderApp {
         set_hidden(&self.dom.series, true);
         set_text(&self.dom.series, "");
         set_text(&self.dom.chapter_title, "Загрузка…");
-        set_hidden(&self.dom.chapter_badge, true);
-        set_text(&self.dom.chapter_badge, "");
+        set_hidden(&self.dom.chapter_capsule_label, true);
+        set_text(&self.dom.chapter_capsule_label, "");
         self.reset_spread_layers();
         self.refresh_shell_classes();
         self.refresh_controls();
@@ -1331,17 +1491,29 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
         ),
         None => String::new(),
     };
+    let mut presets_html = String::from(
+        r#"<button type="button" class="sp-preset sp-preset-default" data-preset="default" title="По умолчанию"><span class="sp-preset-name">По умолчанию</span></button>"#,
+    );
+    for (id, label, gradient) in STAGE_PRESETS {
+        presets_html.push_str(&format!(
+            r#"<button type="button" class="sp-preset" data-preset="{id}" title="{label}" style="--preset-bg: {gradient}"><span class="sp-preset-name">{label}</span></button>"#
+        ));
+    }
     let html = format!(
-        r#"<div class="mr-app mode-single layout-auto">
+        r##"<div class="mr-app mode-single layout-auto">
   <header class="mr-top">
     <div class="mr-toolbar">
       <div class="tb-left">
         {home}
         <div class="chapter-meta">
           <div class="series"></div>
-          <div class="chapter-line"><span class="chapter-title">Загрузка…</span><span class="chapter-badge" hidden></span></div>
+          <div class="chapter-line"><span class="chapter-title">Загрузка…</span></div>
         </div>
-        <button type="button" class="icon-btn chapters-toggle" title="Список глав" aria-label="Список глав" aria-expanded="false">{i_chapters}</button>
+        <div class="chapter-capsule" hidden>
+          <button type="button" class="capsule-nav ch-nav-prev" title="Предыдущая глава ([)" aria-label="Предыдущая глава">{i_chev_l}</button>
+          <button type="button" class="chapters-toggle" title="Список глав" aria-label="Список глав" aria-expanded="false"><span class="chapter-capsule-label"></span><span class="capsule-ic" hidden>{i_chapters}</span></button>
+          <button type="button" class="capsule-nav ch-nav-next" title="Следующая глава (])" aria-label="Следующая глава">{i_chev_r}</button>
+        </div>
       </div>
       <div class="tb-center">
         <div class="seg mode-seg" role="group" aria-label="Режим чтения">
@@ -1356,46 +1528,89 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
         </div>
       </div>
       <div class="tb-right">
-        <div class="page-ind" title="Текущая страница"><span class="page-current">–</span><span class="page-sep">/</span><span class="page-total">–</span></div>
         <button type="button" class="icon-btn comments-toggle" title="Комментарии" aria-label="Комментарии">{i_msg}<span class="comments-badge" hidden>0</span></button>
         <div class="settings-wrap">
           <button type="button" class="icon-btn settings-toggle" title="Настройки" aria-label="Настройки">{i_settings}</button>
           <div class="settings-pop" hidden>
-            <div class="sp-section">
-              <div class="sp-label">Тема</div>
-              <div class="seg sp-seg theme-options">
-                <button type="button" class="seg-btn" data-theme-opt="auto">{i_monitor}<span>Авто</span></button>
-                <button type="button" class="seg-btn" data-theme-opt="light">{i_sun}<span>Светлая</span></button>
-                <button type="button" class="seg-btn" data-theme-opt="sepia"><span>Сепия</span></button>
-                <button type="button" class="seg-btn" data-theme-opt="dark">{i_moon}<span>Тёмная</span></button>
-                <button type="button" class="seg-btn" data-theme-opt="amoled"><span>AMOLED</span></button>
+            <div class="sp-main">
+              <div class="sp-section">
+                <div class="sp-label-row">
+                  <div class="sp-label">Тема</div>
+                  <button type="button" class="sp-appearance-btn" title="Оформление" aria-label="Оформление">{i_gear}<span class="sp-appearance-dot"></span></button>
+                </div>
+                <div class="seg sp-seg theme-options">
+                  <button type="button" class="seg-btn" data-theme-opt="auto">{i_monitor}<span>Авто</span></button>
+                  <button type="button" class="seg-btn" data-theme-opt="light">{i_sun}<span>Светлая</span></button>
+                  <button type="button" class="seg-btn" data-theme-opt="dark">{i_moon}<span>Тёмная</span></button>
+                </div>
               </div>
-            </div>
-            <div class="sp-section">
-              <div class="sp-label">Верхняя панель</div>
-              <div class="seg sp-seg chrome-options">
-                <button type="button" class="seg-btn" data-chrome-opt="auto">Автоскрытие</button>
-                <button type="button" class="seg-btn" data-chrome-opt="pinned">Всегда видна</button>
+              <div class="sp-section">
+                <div class="sp-label">Верхняя панель</div>
+                <div class="seg sp-seg chrome-options">
+                  <button type="button" class="seg-btn" data-chrome-opt="auto">Автоскрытие</button>
+                  <button type="button" class="seg-btn" data-chrome-opt="pinned">Всегда видна</button>
+                </div>
               </div>
-            </div>
-            <div class="sp-section">
-              <div class="sp-label">Комментарии</div>
-              <div class="seg sp-seg comments-layout-options">
-                <button type="button" class="seg-btn" data-layout-opt="auto">Авто</button>
-                <button type="button" class="seg-btn" data-layout-opt="pinned">Сбоку</button>
-                <button type="button" class="seg-btn" data-layout-opt="floating">Всплывающие</button>
-                <button type="button" class="seg-btn" data-layout-opt="bottom">Снизу</button>
+              <div class="sp-section">
+                <div class="sp-label">Комментарии</div>
+                <div class="seg sp-seg comments-layout-options">
+                  <button type="button" class="seg-btn" data-layout-opt="auto">Авто</button>
+                  <button type="button" class="seg-btn" data-layout-opt="pinned">Сбоку</button>
+                  <button type="button" class="seg-btn" data-layout-opt="floating">Всплывающие</button>
+                  <button type="button" class="seg-btn" data-layout-opt="bottom">Снизу</button>
+                </div>
               </div>
-            </div>
-            <div class="sp-section">
-              <div class="sp-label">Направление чтения</div>
-              <div class="seg sp-seg direction-options">
-                <button type="button" class="seg-btn" data-dir-opt="rtl">RTL · справа налево</button>
-                <button type="button" class="seg-btn" data-dir-opt="ltr">LTR · слева направо</button>
+              <div class="sp-section">
+                <div class="sp-label">Направление чтения</div>
+                <div class="seg sp-seg direction-options">
+                  <button type="button" class="seg-btn" data-dir-opt="rtl">RTL · справа налево</button>
+                  <button type="button" class="seg-btn" data-dir-opt="ltr">LTR · слева направо</button>
+                </div>
+                <div class="sp-dir-hint" hidden></div>
               </div>
-              <div class="sp-dir-hint" hidden></div>
+              <div class="sp-section sp-feed-width" hidden>
+                <div class="sp-label">Ширина ленты</div>
+                <div class="seg sp-seg feed-width-options">
+                  <button type="button" class="seg-btn" data-feed-w="narrow">720px</button>
+                  <button type="button" class="seg-btn" data-feed-w="standard">960px</button>
+                  <button type="button" class="seg-btn" data-feed-w="full">100%</button>
+                </div>
+              </div>
+              <div class="sp-note">Настройки сохраняются в этом браузере.</div>
             </div>
-            <div class="sp-note">Настройки сохраняются в этом браузере.</div>
+            <div class="sp-appearance" hidden>
+              <div class="sp-appearance-head">
+                <button type="button" class="sp-back-btn" title="Назад к настройкам">← Оформление</button>
+              </div>
+              <div class="sp-section">
+                <div class="sp-label">Доп. палитры</div>
+                <div class="seg sp-seg palette-options">
+                  <button type="button" class="seg-btn" data-theme-opt="sepia">Сепия</button>
+                  <button type="button" class="seg-btn" data-theme-opt="amoled">AMOLED</button>
+                </div>
+              </div>
+              <div class="sp-section">
+                <div class="sp-label">Фон сцены</div>
+                <div class="sp-stage-color-row">
+                  <input type="color" class="sp-stage-color" value="#101010" aria-label="Цвет фона сцены">
+                  <input type="text" class="sp-stage-hex" maxlength="7" placeholder="#RRGGBB" aria-label="HEX-цвет фона сцены" spellcheck="false" autocomplete="off">
+                </div>
+                <div class="sp-stage-presets">{presets}</div>
+                <div class="sp-range-row">
+                  <span class="sp-range-label">Интенсивность</span>
+                  <input type="range" class="sp-stage-alpha" min="0" max="100" step="5" value="100" aria-label="Интенсивность фона сцены">
+                  <span class="sp-range-val sp-stage-alpha-val">100%</span>
+                </div>
+              </div>
+              <div class="sp-section">
+                <div class="sp-label">Яркость страниц</div>
+                <div class="sp-range-row">
+                  <input type="range" class="sp-brightness" min="60" max="100" step="5" value="100" aria-label="Яркость страниц">
+                  <span class="sp-range-val sp-brightness-val">100%</span>
+                </div>
+              </div>
+              <button type="button" class="btn ghost sp-reset-appearance">Сбросить оформление</button>
+            </div>
           </div>
         </div>
       </div>
@@ -1442,6 +1657,18 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
         <button type="button" class="stage-nav double-nav nav-right" title="Назад / вперёд" aria-label="Назад или вперёд">{i_chev_r}</button>
         <div class="double-hint">Esc — выйти в одностраничный режим</div>
       </div>
+      <div class="page-jump-wrap" hidden>
+        <button type="button" class="page-jump" title="Перейти к странице" aria-haspopup="dialog" aria-expanded="false"><span class="page-jump-face">– / –</span></button>
+        <div class="page-jump-pop" role="dialog" aria-label="Переход к странице" hidden>
+          <div class="page-jump-row">
+            <input type="number" class="page-jump-input" min="1" max="1" value="1" inputmode="numeric" aria-label="Номер страницы">
+            <span class="page-jump-of">/ <span class="page-jump-total">1</span></span>
+            <button type="button" class="btn primary page-jump-go">Перейти</button>
+          </div>
+          <input type="range" class="page-jump-range" min="1" max="1" value="1" aria-label="Ползунок страницы">
+          <div class="page-jump-grid"></div>
+        </div>
+      </div>
       <div class="chapter-end" hidden></div>
       <div class="state-overlay loading-overlay">
         <div class="spinner"></div>
@@ -1475,7 +1702,7 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
       </form>
     </aside>
   </main>
-</div>"#,
+</div>"##,
         home = home,
         i_feed = icons::icon("feed"),
         i_single = icons::icon("single"),
@@ -1492,23 +1719,26 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
         i_x = icons::icon("x"),
         i_arrow = icons::icon("arrow-right"),
         i_send = icons::icon("send"),
+        i_gear = icons::icon("gear"),
+        presets = presets_html,
     );
     root.set_inner_html(&html);
 
     let app = qs::<HtmlElement>(root, ".mr-app");
     let main = qs::<HtmlElement>(root, ".mr-main");
     let comments_panel = qs::<HtmlElement>(root, ".comments-panel");
-    let top = qs::<HtmlElement>(root, ".mr-top");
     let chapters_toggle = qs::<HtmlElement>(root, ".chapters-toggle");
+    let chapters_toggle_icon = qs::<HtmlElement>(root, ".capsule-ic");
+    let chapter_capsule = qs::<HtmlElement>(root, ".chapter-capsule");
+    let chapter_capsule_label = qs::<HtmlElement>(root, ".chapter-capsule-label");
+    let ch_nav_prev = qs::<HtmlElement>(root, ".ch-nav-prev");
+    let ch_nav_next = qs::<HtmlElement>(root, ".ch-nav-next");
     let chapters_sheet = qs::<HtmlElement>(root, ".chapters-sheet");
     let chapters_scrim = qs::<HtmlElement>(root, ".chapters-scrim");
     let chapters_list = qs::<HtmlElement>(root, ".chapters-list");
     let chapters_close = qs::<HtmlElement>(root, ".chapters-close");
     let series = qs::<HtmlElement>(root, ".series");
     let chapter_title = qs::<HtmlElement>(root, ".chapter-title");
-    let chapter_badge = qs::<HtmlElement>(root, ".chapter-badge");
-    let page_current = qs::<HtmlElement>(root, ".page-current");
-    let page_total = qs::<HtmlElement>(root, ".page-total");
     let progress_fill = qs::<HtmlElement>(root, ".progress-fill");
     let mode_btns = vec![
         (Mode::Feed, qs::<HtmlElement>(root, "[data-mode=\"feed\"]")),
@@ -1537,6 +1767,33 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
     let settings_toggle = qs::<HtmlElement>(root, ".settings-toggle");
     let settings_wrap = qs::<HtmlElement>(root, ".settings-wrap");
     let settings_pop = qs::<HtmlElement>(root, ".settings-pop");
+    let settings_main = qs::<HtmlElement>(root, ".sp-main");
+    let settings_appearance = qs::<HtmlElement>(root, ".sp-appearance");
+    let sp_appearance_btn = qs::<HtmlElement>(root, ".sp-appearance-btn");
+    let sp_back_btn = qs::<HtmlElement>(root, ".sp-back-btn");
+    let stage_color = qs::<web_sys::HtmlInputElement>(root, ".sp-stage-color");
+    let stage_hex = qs::<web_sys::HtmlInputElement>(root, ".sp-stage-hex");
+    let stage_alpha = qs::<web_sys::HtmlInputElement>(root, ".sp-stage-alpha");
+    let stage_alpha_val = qs::<HtmlElement>(root, ".sp-stage-alpha-val");
+    let stage_presets = qs::<HtmlElement>(root, ".sp-stage-presets");
+    let brightness = qs::<web_sys::HtmlInputElement>(root, ".sp-brightness");
+    let brightness_val = qs::<HtmlElement>(root, ".sp-brightness-val");
+    let reset_appearance_btn = qs::<HtmlElement>(root, ".sp-reset-appearance");
+    let feed_width_section = qs::<HtmlElement>(root, ".sp-feed-width");
+    let feed_width_opts = vec![
+        (
+            FeedWidth::Narrow,
+            qs::<HtmlElement>(root, "[data-feed-w=\"narrow\"]"),
+        ),
+        (
+            FeedWidth::Standard,
+            qs::<HtmlElement>(root, "[data-feed-w=\"standard\"]"),
+        ),
+        (
+            FeedWidth::Full,
+            qs::<HtmlElement>(root, "[data-feed-w=\"full\"]"),
+        ),
+    ];
     let theme_opts = vec![
         (
             Theme::Auto,
@@ -1598,6 +1855,15 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
         ),
     ];
     let dir_hint = qs::<HtmlElement>(root, ".sp-dir-hint");
+    let page_jump_wrap = qs::<HtmlElement>(root, ".page-jump-wrap");
+    let page_jump = qs::<HtmlElement>(root, ".page-jump");
+    let page_jump_face = qs::<HtmlElement>(root, ".page-jump-face");
+    let page_jump_pop = qs::<HtmlElement>(root, ".page-jump-pop");
+    let page_jump_input = qs::<web_sys::HtmlInputElement>(root, ".page-jump-input");
+    let page_jump_total = qs::<HtmlElement>(root, ".page-jump-total");
+    let page_jump_go = qs::<HtmlElement>(root, ".page-jump-go");
+    let page_jump_range = qs::<web_sys::HtmlInputElement>(root, ".page-jump-range");
+    let page_jump_grid = qs::<HtmlElement>(root, ".page-jump-grid");
     let single_view = qs::<HtmlElement>(root, ".single-view");
     let single_viewport = qs::<HtmlElement>(root, ".single-viewport");
     let single_img = qs::<HtmlImageElement>(root, ".single-img");
@@ -1618,6 +1884,7 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
     let toast = qs::<HtmlElement>(root, ".toast");
     let cp_total = qs::<HtmlElement>(root, ".cp-total");
     let cp_close = qs::<HtmlElement>(root, ".cp-close");
+    let cp_tabs_wrap = qs::<HtmlElement>(root, ".cp-tabs");
     let cp_tabs = vec![
         (
             CommentsTab::Page,
@@ -1641,17 +1908,18 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
         app,
         main,
         comments_panel,
-        top,
         chapters_toggle,
+        chapters_toggle_icon,
+        chapter_capsule,
+        chapter_capsule_label,
+        ch_nav_prev,
+        ch_nav_next,
         chapters_sheet,
         chapters_scrim,
         chapters_list,
         chapters_close,
         series,
         chapter_title,
-        chapter_badge,
-        page_current,
-        page_total,
         progress_fill,
         mode_btns,
         fit_btns,
@@ -1660,11 +1928,34 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
         settings_toggle,
         settings_wrap,
         settings_pop,
+        settings_main,
+        settings_appearance,
+        sp_appearance_btn,
+        sp_back_btn,
+        stage_color,
+        stage_hex,
+        stage_alpha,
+        stage_alpha_val,
+        stage_presets,
+        brightness,
+        brightness_val,
+        reset_appearance_btn,
+        feed_width_section,
+        feed_width_opts,
         theme_opts,
         chrome_opts,
         layout_opts,
         dir_opts,
         dir_hint,
+        page_jump_wrap,
+        page_jump,
+        page_jump_face,
+        page_jump_pop,
+        page_jump_input,
+        page_jump_total,
+        page_jump_go,
+        page_jump_range,
+        page_jump_grid,
         single_view,
         single_viewport,
         single_img,
@@ -1685,6 +1976,7 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
         toast,
         cp_total,
         cp_close,
+        cp_tabs_wrap,
         cp_tabs,
         cp_context,
         cp_pending,
@@ -1748,10 +2040,59 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
             rc.borrow_mut().set_direction_user(dir);
         });
     }
+    let (feed_width_opts, sp_presets, stage_color, stage_hex, stage_alpha, brightness) = {
+        let app = rc.borrow();
+        (
+            app.dom.feed_width_opts.clone(),
+            qsa(&app.dom.stage_presets, ".sp-preset"),
+            app.dom.stage_color.clone(),
+            app.dom.stage_hex.clone(),
+            app.dom.stage_alpha.clone(),
+            app.dom.brightness.clone(),
+        )
+    };
+    for (width, btn) in feed_width_opts {
+        let rc = rc.clone();
+        listeners.push(&btn, "click", move |_ev: web_sys::MouseEvent| {
+            rc.borrow_mut().set_feed_width_user(width);
+        });
+    }
+    for preset in sp_presets {
+        let rc = rc.clone();
+        let preset_el = preset.clone();
+        listeners.push(&preset, "click", move |_ev: web_sys::MouseEvent| {
+            let id = preset_el.get_attribute("data-preset").unwrap_or_default();
+            rc.borrow_mut().set_stage_preset_user(&id);
+        });
+    }
     for (tab, btn) in cp_tabs {
         let rc = rc.clone();
         listeners.push(&btn, "click", move |_ev: web_sys::MouseEvent| {
             rc.borrow_mut().set_comments_tab_user(tab);
+        });
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(&stage_color, "input", move |_ev: web_sys::Event| {
+            rc.borrow_mut().on_stage_color_input();
+        });
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(&stage_hex, "change", move |_ev: web_sys::Event| {
+            rc.borrow_mut().on_stage_hex_change();
+        });
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(&stage_alpha, "input", move |_ev: web_sys::Event| {
+            rc.borrow_mut().on_stage_alpha_input();
+        });
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(&brightness, "input", move |_ev: web_sys::Event| {
+            rc.borrow_mut().on_brightness_input();
         });
     }
 
@@ -1759,7 +2100,15 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
         let app = rc.borrow();
         EventRefs {
             app: app.dom.app.clone(),
+            chapters_toggle: app.dom.chapters_toggle.clone(),
+            chapters_close: app.dom.chapters_close.clone(),
+            chapters_scrim: app.dom.chapters_scrim.clone(),
+            ch_nav_prev: app.dom.ch_nav_prev.clone(),
+            ch_nav_next: app.dom.ch_nav_next.clone(),
             settings_toggle: app.dom.settings_toggle.clone(),
+            sp_appearance_btn: app.dom.sp_appearance_btn.clone(),
+            sp_back_btn: app.dom.sp_back_btn.clone(),
+            reset_appearance_btn: app.dom.reset_appearance_btn.clone(),
             comments_toggle: app.dom.comments_toggle.clone(),
             cp_close: app.dom.cp_close.clone(),
             cp_pending: app.dom.cp_pending.clone(),
@@ -1775,25 +2124,155 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
             single_viewport: app.dom.single_viewport.clone(),
             horiz_progress: app.dom.horiz_progress.clone(),
             double_view: app.dom.double_view.clone(),
-            top: app.dom.top.clone(),
-            chapters_toggle: app.dom.chapters_toggle.clone(),
-            chapters_close: app.dom.chapters_close.clone(),
-            chapters_scrim: app.dom.chapters_scrim.clone(),
+            page_jump_wrap: app.dom.page_jump_wrap.clone(),
+            page_jump: app.dom.page_jump.clone(),
+            page_jump_pop: app.dom.page_jump_pop.clone(),
+            page_jump_input: app.dom.page_jump_input.clone(),
+            page_jump_go: app.dom.page_jump_go.clone(),
+            page_jump_range: app.dom.page_jump_range.clone(),
+            page_jump_grid: app.dom.page_jump_grid.clone(),
             shadow: app.shadow.clone(),
         }
     };
 
     {
         let rc = rc.clone();
-        listeners.push(&refs.top, "pointerenter", move |ev: PointerEvent| {
-            rc.borrow_mut().on_chrome_header_enter(&ev);
+        listeners.push(
+            &refs.ch_nav_prev,
+            "click",
+            move |_ev: web_sys::MouseEvent| {
+                rc.borrow_mut().open_prev_chapter();
+            },
+        );
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(
+            &refs.ch_nav_next,
+            "click",
+            move |_ev: web_sys::MouseEvent| {
+                rc.borrow_mut().open_next_chapter();
+            },
+        );
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(
+            &refs.sp_appearance_btn,
+            "click",
+            move |_ev: web_sys::MouseEvent| {
+                rc.borrow_mut().open_settings_appearance();
+            },
+        );
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(
+            &refs.sp_back_btn,
+            "click",
+            move |_ev: web_sys::MouseEvent| {
+                rc.borrow_mut().back_to_settings_main();
+            },
+        );
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(
+            &refs.reset_appearance_btn,
+            "click",
+            move |_ev: web_sys::MouseEvent| {
+                rc.borrow_mut().reset_appearance_user();
+            },
+        );
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(&refs.page_jump, "click", move |_ev: web_sys::MouseEvent| {
+            rc.borrow_mut().toggle_page_jump();
+        });
+    }
+    for el in [&refs.page_jump_wrap, &refs.page_jump_pop] {
+        {
+            let el = el.clone();
+            listeners.push(&el, "pointerdown", move |ev: PointerEvent| {
+                ev.stop_propagation();
+            });
+        }
+        {
+            let el = el.clone();
+            listeners.push(&el, "click", move |ev: web_sys::Event| {
+                ev.stop_propagation();
+            });
+        }
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(
+            &refs.page_jump_go,
+            "click",
+            move |_ev: web_sys::MouseEvent| {
+                rc.borrow_mut().commit_page_jump_input();
+            },
+        );
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(
+            &refs.page_jump_input,
+            "keydown",
+            move |ev: KeyboardEvent| {
+                if ev.key() == "Enter" {
+                    ev.prevent_default();
+                    rc.borrow_mut().commit_page_jump_input();
+                } else if ev.key() == "Escape" {
+                    ev.prevent_default();
+                    ev.stop_propagation();
+                    rc.borrow_mut().close_page_jump();
+                }
+            },
+        );
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(
+            &refs.page_jump_range,
+            "input",
+            move |_ev: web_sys::Event| {
+                rc.borrow_mut().jump_from_range();
+            },
+        );
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(&refs.page_jump_pop, "keydown", move |ev: KeyboardEvent| {
+            if ev.key() == "Escape" {
+                ev.prevent_default();
+                rc.borrow_mut().close_page_jump();
+            }
         });
     }
     {
         let rc = rc.clone();
-        listeners.push(&refs.top, "pointerleave", move |ev: PointerEvent| {
-            rc.borrow_mut().on_chrome_header_leave(&ev);
-        });
+        listeners.push(
+            &refs.page_jump_grid,
+            "click",
+            move |ev: web_sys::MouseEvent| {
+                let Some(target) = ev.target() else {
+                    return;
+                };
+                let Some(el) = target.dyn_ref::<web_sys::Element>() else {
+                    return;
+                };
+                let Some(num_el) = el.closest("[data-page]").ok().flatten() else {
+                    return;
+                };
+                if let Some(raw) = num_el.get_attribute("data-page") {
+                    if let Ok(idx) = raw.parse::<usize>() {
+                        rc.borrow_mut().jump_to_page_index_and_close(idx);
+                    }
+                }
+            },
+        );
     }
     {
         let rc = rc.clone();
@@ -1819,7 +2298,14 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
             &refs.chapters_toggle,
             "click",
             move |_ev: web_sys::MouseEvent| {
-                rc.borrow_mut().toggle_chapters();
+                if let Ok(mut app) = rc.try_borrow_mut() {
+                    let has_list = app.chapters_loading
+                        || !app.chapters.is_empty()
+                        || app.chapters_error.is_some();
+                    if has_list {
+                        app.toggle_chapters();
+                    }
+                }
             },
         );
     }
@@ -1860,6 +2346,9 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
             if let Ok(mut app) = rc.try_borrow_mut() {
                 if !target_inside(target.as_ref(), ".settings-wrap") {
                     app.close_settings();
+                }
+                if app.page_jump_open && !target_inside(target.as_ref(), ".page-jump-wrap") {
+                    app.close_page_jump();
                 }
                 if app.open_comment_menu.is_some()
                     && !target_inside(target.as_ref(), ".comment-menu-wrap")
@@ -2158,7 +2647,15 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
 
 struct EventRefs {
     app: HtmlElement,
+    chapters_toggle: HtmlElement,
+    chapters_close: HtmlElement,
+    chapters_scrim: HtmlElement,
+    ch_nav_prev: HtmlElement,
+    ch_nav_next: HtmlElement,
     settings_toggle: HtmlElement,
+    sp_appearance_btn: HtmlElement,
+    sp_back_btn: HtmlElement,
+    reset_appearance_btn: HtmlElement,
     comments_toggle: HtmlElement,
     cp_close: HtmlElement,
     cp_pending: HtmlElement,
@@ -2174,10 +2671,13 @@ struct EventRefs {
     single_viewport: HtmlElement,
     horiz_progress: HtmlElement,
     double_view: HtmlElement,
-    top: HtmlElement,
-    chapters_toggle: HtmlElement,
-    chapters_close: HtmlElement,
-    chapters_scrim: HtmlElement,
+    page_jump_wrap: HtmlElement,
+    page_jump: HtmlElement,
+    page_jump_pop: HtmlElement,
+    page_jump_input: web_sys::HtmlInputElement,
+    page_jump_go: HtmlElement,
+    page_jump_range: web_sys::HtmlInputElement,
+    page_jump_grid: HtmlElement,
     shadow: ShadowRoot,
 }
 

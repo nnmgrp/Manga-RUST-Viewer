@@ -90,7 +90,7 @@ dependencies = [
 
 [[package]]
 name = "manga-reader"
-version = "0.2.1"
+version = "0.2.3"
 dependencies = [
  "console_error_panic_hook",
  "custom-elements",

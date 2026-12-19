@@ -1,5 +1,5 @@
 use super::*;
-use crate::dom::{button, div, set_class, set_hidden, set_text, span};
+use crate::dom::{button, div, set_class, set_disabled, set_hidden, set_text, span};
 
 impl ReaderApp {
     pub fn apply_chapters(&mut self, result: Result<ChaptersIndex, String>, index_url: &str) {
@@ -74,7 +74,45 @@ impl ReaderApp {
         set_class(&self.dom.chapters_toggle, "active", self.chapters_open);
         let has_list =
             self.chapters_loading || !self.chapters.is_empty() || self.chapters_error.is_some();
-        set_hidden(&self.dom.chapters_toggle, !has_list);
+        set_hidden(&self.dom.chapters_toggle_icon, !has_list);
+        set_class(&self.dom.chapters_toggle, "no-list", !has_list);
+
+        let total = self.chapters.len();
+        let current = self.current_chapter_index();
+        let show_arrows = total >= 2;
+        set_hidden(&self.dom.ch_nav_prev, !show_arrows);
+        set_hidden(&self.dom.ch_nav_next, !show_arrows);
+        if show_arrows {
+            let prev_disabled = current.map_or(true, |idx| idx == 0);
+            let next_disabled = current.map_or(true, |idx| idx + 1 >= total);
+            set_disabled(&self.dom.ch_nav_prev, prev_disabled);
+            set_disabled(&self.dom.ch_nav_next, next_disabled);
+        } else {
+            let _ = self.dom.ch_nav_prev.remove_attribute("disabled");
+            let _ = self.dom.ch_nav_next.remove_attribute("disabled");
+        }
+
+        let has_label = self
+            .dom
+            .chapter_capsule_label
+            .text_content()
+            .map(|text| !text.trim().is_empty())
+            .unwrap_or(false);
+        set_hidden(&self.dom.chapter_capsule, !(has_label || has_list));
+    }
+
+    pub fn prev_chapter(&self) -> Option<ChapterEntry> {
+        let index = self.current_chapter_index()?;
+        if index == 0 {
+            return None;
+        }
+        self.chapters.get(index - 1).cloned()
+    }
+
+    pub fn open_prev_chapter(&mut self) {
+        if let Some(prev) = self.prev_chapter() {
+            self.open_chapter(&prev.url);
+        }
     }
 
     pub fn toggle_chapters(&mut self) {

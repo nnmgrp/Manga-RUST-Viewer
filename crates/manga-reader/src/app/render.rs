@@ -50,10 +50,93 @@ impl ReaderApp {
         }
         self.dom.app.set_class_name(&cls);
         let _ = self.root.set_attribute("data-theme", self.theme.css());
+        self.apply_appearance();
         if self.is_flow_layout() {
             self.update_flow_metrics();
         }
         self.update_nav_shift();
+    }
+
+    pub fn apply_appearance(&self) {
+        let style = self.dom.app.style();
+        let resolved = self.stage_bg.as_deref().and_then(|value| {
+            if let Some(id) = value.strip_prefix("preset:") {
+                stage_preset_gradient(id).map(str::to_string)
+            } else {
+                parse_hex_color(value)
+            }
+        });
+        match resolved {
+            Some(css) => {
+                let _ = style.set_property("--stage-custom", &css);
+            }
+            None => {
+                let _ = style.remove_property("--stage-custom");
+            }
+        }
+        let alpha = if self.stage_bg.is_some() {
+            self.stage_bg_alpha as f64 / 100.0
+        } else {
+            0.0
+        };
+        let _ = style.set_property("--stage-custom-alpha", &format!("{alpha:.2}"));
+        if self.stage_bg.is_some() && self.stage_bg_alpha > 0 {
+            let _ = style.set_property(
+                "--jump-halo",
+                "color-mix(in srgb, var(--stage) 82%, transparent)",
+            );
+        } else {
+            let _ = style.remove_property("--jump-halo");
+        }
+        let _ = style.set_property(
+            "--page-brightness",
+            &format!("{:.2}", self.page_brightness as f64 / 100.0),
+        );
+        let _ = style.set_property("--feed-max-w", self.feed_width.css());
+    }
+
+    pub fn refresh_appearance_controls(&mut self) {
+        set_hidden(&self.dom.settings_main, self.settings_appearance);
+        set_hidden(&self.dom.settings_appearance, !self.settings_appearance);
+        let has_custom = matches!(self.theme, Theme::Sepia | Theme::Amoled)
+            || self.stage_bg.is_some()
+            || self.page_brightness < 100;
+        set_class(&self.dom.sp_appearance_btn, "has-custom", has_custom);
+        set_hidden(&self.dom.feed_width_section, self.mode != Mode::Feed);
+        for (width, btn) in &self.dom.feed_width_opts {
+            set_pressed(btn, *width == self.feed_width);
+        }
+        for el in qsa(&self.dom.stage_presets, ".sp-preset") {
+            let id = el.get_attribute("data-preset").unwrap_or_default();
+            let active = match self.stage_bg.as_deref() {
+                None => id == "default",
+                Some(value) => value == format!("preset:{id}"),
+            };
+            set_class(&el, "active", active);
+            let _ = el.set_attribute("aria-pressed", if active { "true" } else { "false" });
+        }
+        let color_value = self
+            .stage_bg
+            .as_deref()
+            .filter(|value| value.starts_with('#'))
+            .unwrap_or("#101010")
+            .to_string();
+        self.dom.stage_color.set_value(&color_value);
+        self.dom.stage_hex.set_value(&color_value);
+        self.dom
+            .stage_alpha
+            .set_value(&self.stage_bg_alpha.to_string());
+        set_text(
+            &self.dom.stage_alpha_val,
+            &format!("{}%", self.stage_bg_alpha),
+        );
+        self.dom
+            .brightness
+            .set_value(&self.page_brightness.to_string());
+        set_text(
+            &self.dom.brightness_val,
+            &format!("{}%", self.page_brightness),
+        );
     }
 
     pub fn refresh_controls(&mut self) {
@@ -69,15 +152,15 @@ impl ReaderApp {
         for (chrome_mode, btn) in &self.dom.chrome_opts {
             set_pressed(btn, *chrome_mode == self.chrome_mode);
             if self.mode == Mode::Double {
-                // В Double автоскрытие всегда активно: кнопка блокируется,
-                // чтобы не создавать ложного «закреплённого» состояния.
-                let _ = btn.set_attribute("aria-disabled", "true");
+                // В Double автоскрытие всегда активно: кнопка реально
+                // блокируется, чтобы не создавать ложного «закреплённого» состояния.
+                let _ = btn.set_attribute("disabled", "");
                 let _ = btn.set_attribute(
                     "title",
                     "В двустраничном режиме панель всегда автоскрывается",
                 );
             } else {
-                let _ = btn.remove_attribute("aria-disabled");
+                let _ = btn.remove_attribute("disabled");
                 let _ = btn.remove_attribute("title");
             }
         }
@@ -125,22 +208,14 @@ impl ReaderApp {
             "aria-expanded",
             if self.settings_open { "true" } else { "false" },
         );
+        self.refresh_appearance_controls();
 
         let total = self.total_pages();
         if total == 0 {
-            set_text(&self.dom.page_current, "–");
-            set_text(&self.dom.page_total, "–");
             let _ = self.dom.progress_fill.style().set_property("width", "0%");
         } else if self.mode == Mode::Double {
             if let Some(spread) = self.spreads.get(self.spread_index) {
-                let start = spread.pages.first().copied().unwrap_or(0) + 1;
                 let end = spread.pages.last().copied().unwrap_or(0) + 1;
-                if start == end {
-                    set_text(&self.dom.page_current, &start.to_string());
-                } else {
-                    set_text(&self.dom.page_current, &format!("{start}–{end}"));
-                }
-                set_text(&self.dom.page_total, &total.to_string());
                 let pct = (end as f64 / total as f64 * 100.0).clamp(0.0, 100.0);
                 let _ = self
                     .dom
@@ -150,8 +225,6 @@ impl ReaderApp {
             }
         } else {
             let current = (self.current_page + 1).min(total);
-            set_text(&self.dom.page_current, &current.to_string());
-            set_text(&self.dom.page_total, &total.to_string());
             let pct = (current as f64 / total as f64 * 100.0).clamp(0.0, 100.0);
             let _ = self
                 .dom
@@ -159,7 +232,7 @@ impl ReaderApp {
                 .style()
                 .set_property("width", &format!("{pct:.2}%"));
         }
-
+        self.refresh_page_jump();
         self.refresh_end_visibility();
         self.refresh_chapters_ui();
         self.refresh_comments_ui();
@@ -271,11 +344,11 @@ impl ReaderApp {
             },
         );
         if badge.is_empty() {
-            set_hidden(&self.dom.chapter_badge, true);
-            set_text(&self.dom.chapter_badge, "");
+            set_hidden(&self.dom.chapter_capsule_label, true);
+            set_text(&self.dom.chapter_capsule_label, "");
         } else {
-            set_hidden(&self.dom.chapter_badge, false);
-            set_text(&self.dom.chapter_badge, &badge);
+            set_hidden(&self.dom.chapter_capsule_label, false);
+            set_text(&self.dom.chapter_capsule_label, &badge);
         }
         if self.standalone {
             let doc_title = match (series.is_empty(), title.is_empty()) {
@@ -294,6 +367,7 @@ impl ReaderApp {
         self.switch_mode(mode, true);
         self.refresh_overlays();
         self.reveal_chrome_after_manifest();
+        self.focus_host_if_safe();
         // Событие хосту: глава загружена (первое срабатывание = готовность).
         self.emitted_page = None;
         self.emit(
@@ -324,7 +398,6 @@ impl ReaderApp {
         if !self.chrome_pointer_in_zone && !self.chrome_pinned_open() {
             self.schedule_chrome_hide_delay(1200);
         }
-        self.focus_host_if_safe();
     }
 
     pub fn render_single(&mut self) {
@@ -726,6 +799,9 @@ impl ReaderApp {
 
     pub fn toggle_settings(&mut self) {
         self.settings_open = !self.settings_open;
+        if !self.settings_open {
+            self.settings_appearance = false;
+        }
         self.refresh_controls();
         if !self.settings_open && self.is_chrome_overlay() && !self.chrome_pointer_in_zone {
             self.schedule_chrome_hide_delay(CHROME_HIDE_DELAY_MS);
@@ -737,6 +813,7 @@ impl ReaderApp {
             return;
         }
         self.settings_open = false;
+        self.settings_appearance = false;
         self.refresh_controls();
         if self.is_chrome_overlay() && !self.chrome_pointer_in_zone {
             self.schedule_chrome_hide_delay(CHROME_HIDE_DELAY_MS);
