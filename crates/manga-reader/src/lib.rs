@@ -40,6 +40,7 @@ impl CustomElement for ReaderElement {
             "comments-credentials",
             "comments-csrf",
             "comments-csrf-header",
+            "chrome",
         ]
     }
 

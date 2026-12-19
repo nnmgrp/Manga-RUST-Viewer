@@ -284,6 +284,7 @@ impl ReaderApp {
             self.refresh_shell_classes();
             self.refresh_controls();
         }
+        self.focus_host_if_safe();
     }
 
     pub fn end_to_comments(&mut self) {
@@ -316,6 +317,7 @@ impl ReaderApp {
         self.refresh_comments_ui();
         self.refresh_overlays();
         self.preload_around();
+        self.focus_host_if_safe();
     }
 
     pub fn end_restart(&mut self) {
@@ -396,6 +398,7 @@ impl ReaderApp {
         self.refresh_controls();
         self.refresh_comments_ui();
         self.preload_around();
+        self.focus_host_if_safe();
     }
 
     pub fn on_key_down(&mut self, ev: &KeyboardEvent) {
@@ -512,7 +515,34 @@ impl ReaderApp {
         };
         let host_node: &web_sys::Node = self.host.unchecked_ref();
         let active_node: &web_sys::Node = active.unchecked_ref();
-        host_node.is_same_node(Some(active_node)) || self.host.contains(Some(active_node))
+        if host_node.is_same_node(Some(active_node)) {
+            return true;
+        }
+        // Фокус внутри shadow-дерева читалки (не поле ввода — typing отсекается
+        // отдельно в event_in_typing_field) разрешаем: панель комментариев
+        // не должна блокировать листание с клавиатуры.
+        if let Some(active_in_shadow) = self.shadow.active_element() {
+            let inner: &web_sys::Node = active_in_shadow.unchecked_ref();
+            if self.dom.app.contains(Some(inner)) {
+                return true;
+            }
+        }
+        self.host.contains(Some(active_node))
+    }
+
+    /// Вернуть фокус на host, если он не в поле ввода (и в документе, и в shadow).
+    pub fn focus_host_if_safe(&self) {
+        if let Some(active) = document().active_element() {
+            if active.closest(TYPING_SELECTOR).ok().flatten().is_some() {
+                return;
+            }
+        }
+        if let Some(active) = self.shadow.active_element() {
+            if active.closest(TYPING_SELECTOR).ok().flatten().is_some() {
+                return;
+            }
+        }
+        let _ = self.host.focus();
     }
 
     pub fn on_stage_pointer_down(&mut self, ev: &PointerEvent, mode: Mode) {
@@ -579,7 +609,14 @@ impl ReaderApp {
                 } else if rel > 0.72 {
                     self.step_visual(1);
                 } else if self.mode == Mode::Single {
-                    self.toggle_comments();
+                    if self.is_chrome_overlay() && !self.chrome_pinned_open() {
+                        // Тап по центральной трети: тумблер автоскрытия шапки.
+                        self.chrome_timer = None;
+                        self.chrome_hidden = !self.chrome_hidden;
+                        self.refresh_shell_classes();
+                    } else {
+                        self.toggle_comments();
+                    }
                 }
             }
         }
@@ -621,6 +658,97 @@ impl ReaderApp {
         self.update_horiz_slider();
     }
 
+    pub fn is_chrome_overlay(&self) -> bool {
+        if self.mode == Mode::Double {
+            return true;
+        }
+        self.chrome_mode == ChromeMode::Auto && !self.is_flow_layout()
+    }
+
+    pub fn chrome_pinned_open(&self) -> bool {
+        self.settings_open
+            || self.chapters_open
+            || self.end_screen
+            || self.loading
+            || self.error.is_some()
+    }
+
+    pub fn set_chrome_mode_user(&mut self, mode: ChromeMode) {
+        if self.chrome_mode == mode {
+            return;
+        }
+        self.chrome_mode = mode;
+        self.chrome_timer = None;
+        self.chrome_pointer_in_zone = false;
+        self.chrome_hidden = false;
+        self.persist();
+        self.refresh_shell_classes();
+        self.refresh_controls();
+        if self.is_chrome_overlay() && !self.chrome_pinned_open() {
+            self.schedule_chrome_hide_delay(1200);
+        }
+    }
+
+    pub fn on_chrome_pointer_move(&mut self, ev: &PointerEvent) {
+        if !self.is_chrome_overlay() || ev.pointer_type() == "touch" {
+            return;
+        }
+        if target_inside(ev.target().as_ref(), ".comments-panel") {
+            if self.chrome_pointer_in_zone {
+                self.chrome_pointer_in_zone = false;
+                self.schedule_chrome_hide_delay(CHROME_HIDE_DELAY_MS);
+            }
+            return;
+        }
+        let app_top = self.dom.app.get_bounding_client_rect().top();
+        let rel_y = ev.client_y() as f64 - app_top;
+        let in_top_ui = target_inside(ev.target().as_ref(), ".mr-top");
+
+        if in_top_ui || rel_y <= CHROME_REVEAL_PX {
+            self.chrome_pointer_in_zone = true;
+            self.chrome_timer = None;
+            if self.chrome_hidden {
+                self.chrome_hidden = false;
+                self.refresh_shell_classes();
+            }
+        } else if self.chrome_pointer_in_zone && rel_y > CHROME_KEEP_PX {
+            self.chrome_pointer_in_zone = false;
+            self.schedule_chrome_hide_delay(CHROME_HIDE_DELAY_MS);
+        }
+    }
+
+    pub fn on_chrome_pointer_leave(&mut self, ev: &PointerEvent) {
+        if !self.is_chrome_overlay() || ev.pointer_type() == "touch" {
+            return;
+        }
+        self.chrome_pointer_in_zone = false;
+        self.schedule_chrome_hide_delay(CHROME_HIDE_DELAY_MS);
+    }
+
+    pub fn schedule_chrome_hide_delay(&mut self, ms: i32) {
+        if !self.is_chrome_overlay() || self.chrome_pinned_open() {
+            self.chrome_timer = None;
+            return;
+        }
+        self.chrome_token = self.chrome_token.wrapping_add(1);
+        let token = self.chrome_token;
+        let Some(rc) = self.self_ref.upgrade() else {
+            return;
+        };
+        self.chrome_timer = dom::TimeoutGuard::new(ms, move || {
+            if let Ok(mut app) = rc.try_borrow_mut() {
+                if app.chrome_token == token
+                    && app.is_chrome_overlay()
+                    && !app.chrome_pointer_in_zone
+                    && !app.chrome_pinned_open()
+                {
+                    app.chrome_hidden = true;
+                    app.refresh_shell_classes();
+                }
+            }
+        });
+    }
+
     pub fn hide_chrome_for_content(&mut self) {
         self.chrome_timer = None;
         self.chrome_hidden = true;
@@ -629,7 +757,7 @@ impl ReaderApp {
     }
 
     pub fn show_chrome_for_hover(&mut self) {
-        if self.mode != Mode::Double || self.end_screen {
+        if self.end_screen {
             return;
         }
         self.chrome_timer = None;
@@ -638,71 +766,26 @@ impl ReaderApp {
         self.refresh_shell_classes();
     }
 
-    pub fn on_chrome_hotspot_enter(&mut self, ev: &PointerEvent) {
-        if self.mode != Mode::Double || self.end_screen {
-            return;
-        }
-        if ev.pointer_type() == "mouse" {
-            self.show_chrome_for_hover();
-        } else {
-            self.show_chrome(true);
-        }
-    }
-
-    pub fn on_chrome_hotspot_leave(&mut self, ev: &PointerEvent) {
-        if self.mode != Mode::Double || ev.pointer_type() != "mouse" {
-            return;
-        }
-        self.schedule_chrome_hover_hide();
-    }
-
     pub fn on_chrome_header_enter(&mut self, ev: &PointerEvent) {
-        if self.mode != Mode::Double || ev.pointer_type() != "mouse" || self.end_screen {
+        if ev.pointer_type() != "mouse" || self.end_screen {
             return;
         }
+        if !self.is_chrome_overlay() {
+            return;
+        }
+        self.chrome_pointer_in_zone = true;
         self.show_chrome_for_hover();
     }
 
     pub fn on_chrome_header_leave(&mut self, ev: &PointerEvent) {
-        if self.mode != Mode::Double || ev.pointer_type() != "mouse" {
+        if ev.pointer_type() != "mouse" {
             return;
         }
-        self.schedule_chrome_hover_hide();
-    }
-
-    pub fn schedule_chrome_hover_hide(&mut self) {
-        if self.mode != Mode::Double || self.end_screen || self.settings_open || self.chapters_open
-        {
-            return;
-        }
-        self.chrome_token = self.chrome_token.wrapping_add(1);
-        let token = self.chrome_token;
-        let weak = self.self_ref.clone();
-        self.chrome_timer = dom::TimeoutGuard::new(140, move || {
-            if let Some(rc) = weak.upgrade() {
-                if let Ok(mut app) = rc.try_borrow_mut() {
-                    app.chrome_hover_hide_fired(token);
-                }
-            }
-        });
-    }
-
-    pub fn chrome_hover_hide_fired(&mut self, token: u32) {
-        if token != self.chrome_token {
-            return;
-        }
-        if self.mode == Mode::Double
-            && !self.end_screen
-            && !self.settings_open
-            && !self.chapters_open
-        {
-            self.chrome_hidden = true;
-            self.refresh_shell_classes();
-        }
+        self.schedule_chrome_hide_delay(CHROME_HIDE_DELAY_MS);
     }
 
     pub fn show_chrome(&mut self, auto_hide: bool) {
-        if self.mode != Mode::Double {
+        if !self.is_chrome_overlay() {
             return;
         }
         if self.end_screen {
@@ -715,39 +798,9 @@ impl ReaderApp {
         self.chrome_hidden = false;
         self.refresh_shell_classes();
         if auto_hide {
-            self.schedule_chrome_hide();
+            self.schedule_chrome_hide_delay(2600);
         } else {
             self.chrome_token = self.chrome_token.wrapping_add(1);
-        }
-    }
-
-    pub fn schedule_chrome_hide(&mut self) {
-        if self.mode != Mode::Double || self.end_screen {
-            return;
-        }
-        self.chrome_token = self.chrome_token.wrapping_add(1);
-        let token = self.chrome_token;
-        let weak = self.self_ref.clone();
-        self.chrome_timer = dom::TimeoutGuard::new(2600, move || {
-            if let Some(rc) = weak.upgrade() {
-                if let Ok(mut app) = rc.try_borrow_mut() {
-                    app.chrome_timer_fired(token);
-                }
-            }
-        });
-    }
-
-    pub fn chrome_timer_fired(&mut self, token: u32) {
-        if token != self.chrome_token {
-            return;
-        }
-        if self.mode == Mode::Double
-            && !self.end_screen
-            && !self.settings_open
-            && !self.chapters_open
-        {
-            self.chrome_hidden = true;
-            self.refresh_shell_classes();
         }
     }
 

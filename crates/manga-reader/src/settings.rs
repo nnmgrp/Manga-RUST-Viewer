@@ -19,6 +19,8 @@ pub struct StoredSettings {
     pub comments_open: Option<bool>,
     #[serde(default)]
     pub comments_tab: Option<String>,
+    #[serde(default)]
+    pub chrome: Option<String>,
 }
 
 pub fn load() -> StoredSettings {

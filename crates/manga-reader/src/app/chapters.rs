@@ -104,9 +104,10 @@ impl ReaderApp {
         }
         self.chapters_open = false;
         self.refresh_chapters_ui();
-        if self.mode == Mode::Double {
-            self.schedule_chrome_hover_hide();
+        if self.is_chrome_overlay() && !self.chrome_pointer_in_zone {
+            self.schedule_chrome_hide_delay(CHROME_HIDE_DELAY_MS);
         }
+        self.focus_host_if_safe();
     }
 
     pub fn open_chapter(&mut self, url: &str) {

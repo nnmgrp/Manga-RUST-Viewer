@@ -36,8 +36,11 @@ impl ReaderApp {
         } else {
             " dir-ltr"
         });
-        if self.mode == Mode::Double && self.chrome_hidden {
-            cls.push_str(" chrome-hidden");
+        if self.is_chrome_overlay() {
+            cls.push_str(" chrome-overlay");
+            if self.chrome_hidden && !self.chrome_pinned_open() {
+                cls.push_str(" chrome-hidden");
+            }
         }
         if self.settings_open {
             cls.push_str(" settings-open");
@@ -62,6 +65,21 @@ impl ReaderApp {
         }
         for (theme, btn) in &self.dom.theme_opts {
             set_pressed(btn, *theme == self.theme);
+        }
+        for (chrome_mode, btn) in &self.dom.chrome_opts {
+            set_pressed(btn, *chrome_mode == self.chrome_mode);
+            if self.mode == Mode::Double {
+                // В Double автоскрытие всегда активно: кнопка блокируется,
+                // чтобы не создавать ложного «закреплённого» состояния.
+                let _ = btn.set_attribute("aria-disabled", "true");
+                let _ = btn.set_attribute(
+                    "title",
+                    "В двустраничном режиме панель всегда автоскрывается",
+                );
+            } else {
+                let _ = btn.remove_attribute("aria-disabled");
+                let _ = btn.remove_attribute("title");
+            }
         }
         for (layout, btn) in &self.dom.layout_opts {
             set_pressed(btn, *layout == self.comments_layout);
@@ -275,6 +293,7 @@ impl ReaderApp {
         self.mode = Mode::Single;
         self.switch_mode(mode, true);
         self.refresh_overlays();
+        self.reveal_chrome_after_manifest();
         // Событие хосту: глава загружена (первое срабатывание = готовность).
         self.emitted_page = None;
         self.emit(
@@ -290,6 +309,22 @@ impl ReaderApp {
             ]),
         );
         self.comments_url.is_some() || self.comments_api.is_some()
+    }
+
+    /// Показать шапку при открытии главы (1200мс) и мягко убрать,
+    /// если курсор не в верхней зоне. Возврат фокуса на хост после смены главы.
+    pub fn reveal_chrome_after_manifest(&mut self) {
+        if !self.is_chrome_overlay() {
+            return;
+        }
+        self.chrome_timer = None;
+        self.chrome_hidden = false;
+        self.chrome_token = self.chrome_token.wrapping_add(1);
+        self.refresh_shell_classes();
+        if !self.chrome_pointer_in_zone && !self.chrome_pinned_open() {
+            self.schedule_chrome_hide_delay(1200);
+        }
+        self.focus_host_if_safe();
     }
 
     pub fn render_single(&mut self) {
@@ -692,8 +727,8 @@ impl ReaderApp {
     pub fn toggle_settings(&mut self) {
         self.settings_open = !self.settings_open;
         self.refresh_controls();
-        if !self.settings_open && self.mode == Mode::Double {
-            self.schedule_chrome_hover_hide();
+        if !self.settings_open && self.is_chrome_overlay() && !self.chrome_pointer_in_zone {
+            self.schedule_chrome_hide_delay(CHROME_HIDE_DELAY_MS);
         }
     }
 
@@ -703,9 +738,10 @@ impl ReaderApp {
         }
         self.settings_open = false;
         self.refresh_controls();
-        if self.mode == Mode::Double {
-            self.schedule_chrome_hover_hide();
+        if self.is_chrome_overlay() && !self.chrome_pointer_in_zone {
+            self.schedule_chrome_hide_delay(CHROME_HIDE_DELAY_MS);
         }
+        self.focus_host_if_safe();
     }
 }
 

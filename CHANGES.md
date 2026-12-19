@@ -1,3 +1,69 @@
+# Изменения Manga-RUST-Viewer (v0.2.1 → v0.2.2)
+
+Дата: 2026-12-19. Все пункты проверены компиляцией (`cargo check --workspace`, 0 предупреждений),
+полной сборкой (`trunk build --release`, `embed-loader`) и живым смоук-тестом в браузере.
+
+## A5. Плавное автоскрытие шапки во всех режимах (без дёрганья)
+
+- Единый класс `.chrome-overlay` вместо жёсткого `.mode-double`: шапка лежит поверх сцены
+  (`position: absolute; top: 0; left: 0; right: 0;`), поэтому показ/скрытие не двигает страницу
+  и даёт 100% высоты в Single/Feed и в Double.
+- В настройках добавлен переключатель «Верхняя панель: Автоскрытие / Закреплена»
+  (атрибут `chrome="auto|pinned"`, дефолт `auto`, сохраняется в localStorage;
+  в Double автоскрытие активно всегда — кнопка блокируется).
+- Никакого узкого 18px-триггера и блокирующего оверлея: `.chrome-hotspot` отключён
+  (`display: none !important`), наведение отслеживается через `pointermove` на `.mr-stage`/`.mr-top`
+  (только мышь/перо, не touch) с гистерезисом: показ при входе в верхние 68px за 0.24s;
+  удержание, пока курсор выше 96px/над `.mr-top`/открыты настройки-главы-экран конца;
+  уход ниже 96px или `pointerleave` → пауза 750ms → растворение за 700ms со смещением −6px;
+  возврат мыши разворачивает анимацию.
+- Защита панели комментариев: `pointermove` внутри `.comments-panel` шапку не вызывает
+  (наведение на ✕ не накрывает панель).
+- На touch-тапе по центральной трети страницы — тумблер `chrome_hidden`.
+- Файлы: `app/mod.rs` (ChromeMode, chrome_opts, поля chrome_mode/chrome_pointer_in_zone,
+  события, ветка `chrome` в on_attribute_changed), `app/nav.rs` (`is_chrome_overlay`,
+  `chrome_pinned_open`, гистерезис-логика), `app/render.rs` (классы в refresh_shell_classes,
+  refresh_controls, close_settings), `app/chapters.rs` (close_chapters), `lib.rs`
+  (observed_attributes), `style.css`.
+
+## A1. Фокус клавиатуры при смене главы и открытых комментариях
+
+- `keyboard_active()` больше не блокирует клавиатуру, когда открыта панель комментариев:
+  разрешены клавиши, если активный элемент — `<body>`, host или элемент внутри shadow
+  (не поле ввода — `event_in_typing_field` по-прежнему отсекает).
+- Добавлен `focus_host_if_safe()` — возврат фокуса на host (с проверками полей ввода
+  и в document, и в shadow); вызывается в конце `apply_manifest()`, в `close_chapters()`
+  и при выходе из экрана конца главы.
+- Проверено: смена главы при открытых комментариях → фокус на `<manga-reader>`,
+  стрелки листают страницы.
+
+## A2. Отложенный показ спиннера (без мелькания)
+
+- `.loading-overlay` получает `opacity: 0` и `animation: loading-reveal 0.16s ease 0.18s forwards`;
+  в `prefers-reduced-motion` задержка 0.18s сохранена (`0.01ms linear 0.18s forwards !important`).
+
+## A3. Аватарки в комментариях: обрезка, referrerpolicy и onerror-фолбэк
+
+- `.comment-avatar` — 34×34, `overflow: hidden`, радиус 11px; `img` — `object-fit: cover`.
+- В `comments.rs` — хелпер `apply_avatar_fallback(avatar, author)` (стабильная палитра
+  `avatar-{n}` по `stable_hash(author)`, инициал) и `error`-слушатель через
+  `comments_listeners`: битый URL превращается в цветной квадрат с инициалом.
+- У img: `referrerpolicy="no-referrer"`, `loading="lazy"`.
+
+## A4. Темы Sepia / AMOLED и внешние `--mrv-*` переменные
+
+- Токены `.mr-root` обёрнуты в `var(--mrv-*, дефолт)`; тёмная тема — `var(--mrv-dark-*,
+  var(--mrv-*, дефолт))`; то же продублировано в `@media (prefers-color-scheme: dark)`.
+- Добавлены пресеты `[data-theme="sepia"]` и `[data-theme="amoled"]` (полные наборы токенов,
+  включая `--stage-glow`, `--surface`, `--surface-hover`, `--faint`, `--border-strong`,
+  `--chrome-bg`, `--nav-bg`, `--feed-bg`, `--page-bg`, `--comment-card`, `color-scheme`).
+- `Theme` расширен до Auto/Light/Sepia/Dark/Amoled (`parse` принимает
+  sepia|warm|paper / amoled|oled|pitch), 5 кнопок в `.theme-options` (flex-wrap; у сепии/AMOLED
+  иконок нет).
+- Проверено: `style="--mrv-accent:…; --mrv-stage:…"` на `<manga-reader>` меняет цвета внутри Shadow DOM.
+
+---
+
 # Изменения Manga-RUST-Viewer (v0.2.0 → v0.2.1)
 
 Дата: 2026-12-18. Все пункты проверены компиляцией (`cargo check --workspace`, 0 предупреждений),

@@ -18,6 +18,10 @@ use web_sys::{
     UrlSearchParams,
 };
 
+const CHROME_REVEAL_PX: f64 = 68.0;
+const CHROME_KEEP_PX: f64 = 96.0;
+pub(crate) const CHROME_HIDE_DELAY_MS: i32 = 750;
+
 use crate::dom::{self, div, document, img, qs, set_hidden, set_text, target_inside, ListenerSet};
 use crate::icons;
 use crate::manifest::{
@@ -108,7 +112,9 @@ impl Fit {
 pub enum Theme {
     Auto,
     Light,
+    Sepia,
     Dark,
+    Amoled,
 }
 
 impl Theme {
@@ -116,7 +122,9 @@ impl Theme {
         match s.trim().to_ascii_lowercase().as_str() {
             "auto" | "system" => Some(Self::Auto),
             "light" | "white" => Some(Self::Light),
+            "sepia" | "warm" | "paper" => Some(Self::Sepia),
             "dark" | "black" => Some(Self::Dark),
+            "amoled" | "oled" | "pitch" => Some(Self::Amoled),
             _ => None,
         }
     }
@@ -125,12 +133,20 @@ impl Theme {
         match self {
             Self::Auto => "auto",
             Self::Light => "light",
+            Self::Sepia => "sepia",
             Self::Dark => "dark",
+            Self::Amoled => "amoled",
         }
     }
 
     fn stored(self) -> &'static str {
-        self.css()
+        match self {
+            Self::Auto => "auto",
+            Self::Light => "light",
+            Self::Sepia => "sepia",
+            Self::Dark => "dark",
+            Self::Amoled => "amoled",
+        }
     }
 }
 
@@ -167,6 +183,29 @@ impl Direction {
         match self {
             Self::Rtl => "справа налево (RTL)",
             Self::Ltr => "слева направо (LTR)",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ChromeMode {
+    Auto,
+    Pinned,
+}
+
+impl ChromeMode {
+    fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" | "autohide" | "hide" => Some(Self::Auto),
+            "pinned" | "fixed" | "always" | "show" => Some(Self::Pinned),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn stored(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Pinned => "pinned",
         }
     }
 }
@@ -301,7 +340,6 @@ pub struct DomRefs {
     pub main: HtmlElement,
     pub comments_panel: HtmlElement,
     pub top: HtmlElement,
-    pub chrome_hotspot: HtmlElement,
     pub chapters_toggle: HtmlElement,
     pub chapters_sheet: HtmlElement,
     pub chapters_scrim: HtmlElement,
@@ -321,6 +359,7 @@ pub struct DomRefs {
     pub settings_wrap: HtmlElement,
     pub settings_pop: HtmlElement,
     pub theme_opts: Vec<(Theme, HtmlElement)>,
+    pub chrome_opts: Vec<(ChromeMode, HtmlElement)>,
     pub layout_opts: Vec<(CommentsLayout, HtmlElement)>,
     pub dir_opts: Vec<(Direction, HtmlElement)>,
     pub dir_hint: HtmlElement,
@@ -460,6 +499,8 @@ pub struct ReaderApp {
     pub error: Option<String>,
     pub settings_open: bool,
     pub end_screen: bool,
+    pub chrome_mode: ChromeMode,
+    pub chrome_pointer_in_zone: bool,
     pub chrome_hidden: bool,
     pub chrome_token: u32,
     pub feed_pages: Vec<FeedPage>,
@@ -532,6 +573,11 @@ impl ReaderApp {
             .and_then(CommentsTab::parse)
             .or_else(|| stored.comments_tab.as_deref().and_then(CommentsTab::parse))
             .unwrap_or(CommentsTab::Page);
+        let chrome_mode = get("chrome")
+            .as_deref()
+            .and_then(ChromeMode::parse)
+            .or_else(|| stored.chrome.as_deref().and_then(ChromeMode::parse))
+            .unwrap_or(ChromeMode::Auto);
         let explicit_mode = get("mode").as_deref().and_then(Mode::parse);
         let explicit_direction = get("direction").as_deref().and_then(Direction::parse);
         let explicit_comments_open = get("comments").and_then(|value| match value.as_str() {
@@ -669,6 +715,8 @@ impl ReaderApp {
             error: None,
             settings_open: false,
             end_screen: false,
+            chrome_mode,
+            chrome_pointer_in_zone: false,
             chrome_hidden: false,
             chrome_token: 0,
             feed_pages: Vec::new(),
@@ -718,6 +766,7 @@ impl ReaderApp {
             comments_layout: Some(self.comments_layout.stored().to_string()),
             comments_open: Some(self.comments_open),
             comments_tab: Some(self.comments_tab.stored().to_string()),
+            chrome: Some(self.chrome_mode.stored().to_string()),
         }
     }
 
@@ -789,6 +838,11 @@ impl ReaderApp {
             "comments-tab" => {
                 if let Some(tab) = CommentsTab::parse(&value) {
                     self.set_comments_tab_user(tab);
+                }
+            }
+            "chrome" => {
+                if let Some(mode) = ChromeMode::parse(&value) {
+                    self.set_chrome_mode_user(mode);
                 }
             }
             "comments" => {
@@ -1312,7 +1366,16 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
               <div class="seg sp-seg theme-options">
                 <button type="button" class="seg-btn" data-theme-opt="auto">{i_monitor}<span>Авто</span></button>
                 <button type="button" class="seg-btn" data-theme-opt="light">{i_sun}<span>Светлая</span></button>
+                <button type="button" class="seg-btn" data-theme-opt="sepia"><span>Сепия</span></button>
                 <button type="button" class="seg-btn" data-theme-opt="dark">{i_moon}<span>Тёмная</span></button>
+                <button type="button" class="seg-btn" data-theme-opt="amoled"><span>AMOLED</span></button>
+              </div>
+            </div>
+            <div class="sp-section">
+              <div class="sp-label">Верхняя панель</div>
+              <div class="seg sp-seg chrome-options">
+                <button type="button" class="seg-btn" data-chrome-opt="auto">Автоскрытие</button>
+                <button type="button" class="seg-btn" data-chrome-opt="pinned">Всегда видна</button>
               </div>
             </div>
             <div class="sp-section">
@@ -1436,7 +1499,6 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
     let main = qs::<HtmlElement>(root, ".mr-main");
     let comments_panel = qs::<HtmlElement>(root, ".comments-panel");
     let top = qs::<HtmlElement>(root, ".mr-top");
-    let chrome_hotspot = qs::<HtmlElement>(root, ".chrome-hotspot");
     let chapters_toggle = qs::<HtmlElement>(root, ".chapters-toggle");
     let chapters_sheet = qs::<HtmlElement>(root, ".chapters-sheet");
     let chapters_scrim = qs::<HtmlElement>(root, ".chapters-scrim");
@@ -1485,8 +1547,26 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
             qs::<HtmlElement>(root, "[data-theme-opt=\"light\"]"),
         ),
         (
+            Theme::Sepia,
+            qs::<HtmlElement>(root, "[data-theme-opt=\"sepia\"]"),
+        ),
+        (
             Theme::Dark,
             qs::<HtmlElement>(root, "[data-theme-opt=\"dark\"]"),
+        ),
+        (
+            Theme::Amoled,
+            qs::<HtmlElement>(root, "[data-theme-opt=\"amoled\"]"),
+        ),
+    ];
+    let chrome_opts = vec![
+        (
+            ChromeMode::Auto,
+            qs::<HtmlElement>(root, "[data-chrome-opt=\"auto\"]"),
+        ),
+        (
+            ChromeMode::Pinned,
+            qs::<HtmlElement>(root, "[data-chrome-opt=\"pinned\"]"),
         ),
     ];
     let layout_opts = vec![
@@ -1562,7 +1642,6 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
         main,
         comments_panel,
         top,
-        chrome_hotspot,
         chapters_toggle,
         chapters_sheet,
         chapters_scrim,
@@ -1582,6 +1661,7 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
         settings_wrap,
         settings_pop,
         theme_opts,
+        chrome_opts,
         layout_opts,
         dir_opts,
         dir_hint,
@@ -1619,12 +1699,13 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
 
 fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
     let mut listeners = ListenerSet::default();
-    let (mode_btns, fit_btns, theme_opts, layout_opts, dir_opts, cp_tabs) = {
+    let (mode_btns, fit_btns, theme_opts, chrome_opts, layout_opts, dir_opts, cp_tabs) = {
         let app = rc.borrow();
         (
             app.dom.mode_btns.clone(),
             app.dom.fit_btns.clone(),
             app.dom.theme_opts.clone(),
+            app.dom.chrome_opts.clone(),
             app.dom.layout_opts.clone(),
             app.dom.dir_opts.clone(),
             app.dom.cp_tabs.clone(),
@@ -1649,6 +1730,12 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
             rc.borrow_mut().set_theme_user(theme);
         });
     }
+    for (chrome_mode, btn) in chrome_opts {
+        let rc = rc.clone();
+        listeners.push(&btn, "click", move |_ev: web_sys::MouseEvent| {
+            rc.borrow_mut().set_chrome_mode_user(chrome_mode);
+        });
+    }
     for (layout, btn) in layout_opts {
         let rc = rc.clone();
         listeners.push(&btn, "click", move |_ev: web_sys::MouseEvent| {
@@ -1671,6 +1758,7 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
     let refs = {
         let app = rc.borrow();
         EventRefs {
+            app: app.dom.app.clone(),
             settings_toggle: app.dom.settings_toggle.clone(),
             comments_toggle: app.dom.comments_toggle.clone(),
             cp_close: app.dom.cp_close.clone(),
@@ -1688,7 +1776,6 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
             horiz_progress: app.dom.horiz_progress.clone(),
             double_view: app.dom.double_view.clone(),
             top: app.dom.top.clone(),
-            chrome_hotspot: app.dom.chrome_hotspot.clone(),
             chapters_toggle: app.dom.chapters_toggle.clone(),
             chapters_close: app.dom.chapters_close.clone(),
             chapters_scrim: app.dom.chapters_scrim.clone(),
@@ -1710,23 +1797,21 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
     }
     {
         let rc = rc.clone();
-        listeners.push(
-            &refs.chrome_hotspot,
-            "pointerenter",
-            move |ev: PointerEvent| {
-                rc.borrow_mut().on_chrome_hotspot_enter(&ev);
-            },
-        );
+        let app_el = refs.app.clone();
+        listeners.push(&app_el, "pointermove", move |ev: PointerEvent| {
+            if let Ok(mut app) = rc.try_borrow_mut() {
+                app.on_chrome_pointer_move(&ev);
+            }
+        });
     }
     {
         let rc = rc.clone();
-        listeners.push(
-            &refs.chrome_hotspot,
-            "pointerleave",
-            move |ev: PointerEvent| {
-                rc.borrow_mut().on_chrome_hotspot_leave(&ev);
-            },
-        );
+        let app_el = refs.app.clone();
+        listeners.push(&app_el, "pointerleave", move |ev: PointerEvent| {
+            if let Ok(mut app) = rc.try_borrow_mut() {
+                app.on_chrome_pointer_leave(&ev);
+            }
+        });
     }
     {
         let rc = rc.clone();
@@ -2072,6 +2157,7 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
 }
 
 struct EventRefs {
+    app: HtmlElement,
     settings_toggle: HtmlElement,
     comments_toggle: HtmlElement,
     cp_close: HtmlElement,
@@ -2089,7 +2175,6 @@ struct EventRefs {
     horiz_progress: HtmlElement,
     double_view: HtmlElement,
     top: HtmlElement,
-    chrome_hotspot: HtmlElement,
     chapters_toggle: HtmlElement,
     chapters_close: HtmlElement,
     chapters_scrim: HtmlElement,

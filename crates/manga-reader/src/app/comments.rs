@@ -678,21 +678,26 @@ impl ReaderApp {
                     let img = dom::img("");
                     img.set_src(&url);
                     img.set_alt("");
+                    img.set_attribute("referrerpolicy", "no-referrer").ok();
+                    img.set_attribute("loading", "lazy").ok();
                     let _ = avatar.append_child(&img);
+                    // Битый URL/недоступный сервер → цветной квадрат с инициалом.
+                    let rc = self.self_ref.clone();
+                    let author = comment.author.clone();
+                    let avatar_el = avatar.clone();
+                    let img_el = img.clone();
+                    self.comments_listeners
+                        .push(&img, "error", move |_ev: web_sys::Event| {
+                            if let Some(rc) = rc.upgrade() {
+                                if let Ok(mut app) = rc.try_borrow_mut() {
+                                    app.apply_avatar_fallback(&avatar_el, &author);
+                                }
+                            }
+                            let _ = img_el.remove();
+                        });
                 }
                 _ => {
-                    let palette_index = stable_hash(&comment.author) % 6;
-                    let _ = avatar
-                        .class_list()
-                        .add_1(&format!("avatar-{palette_index}"));
-                    let initial = comment
-                        .author
-                        .trim()
-                        .chars()
-                        .next()
-                        .map(|c| c.to_uppercase().collect::<String>())
-                        .unwrap_or_else(|| "?".to_string());
-                    set_text(&avatar, &initial);
+                    self.apply_avatar_fallback(&avatar, &comment.author);
                 }
             }
 
@@ -1449,6 +1454,22 @@ impl ReaderApp {
                 .as_ref()
                 .map(|val| (self.comments_csrf_header.clone(), val.clone())),
         }
+    }
+
+    /// Фолбэк аватарки: цветной квадрат с инициалом (на стабильной палитре).
+    pub(crate) fn apply_avatar_fallback(&mut self, avatar: &HtmlElement, author: &str) {
+        avatar.set_inner_html("");
+        let palette_index = stable_hash(author) % 6;
+        let _ = avatar
+            .class_list()
+            .add_1(&format!("avatar-{palette_index}"));
+        let initial = author
+            .trim()
+            .chars()
+            .next()
+            .map(|c| c.to_uppercase().collect::<String>())
+            .unwrap_or_else(|| "?".to_string());
+        set_text(avatar, &initial);
     }
 }
 
