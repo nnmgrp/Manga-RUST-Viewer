@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1200" viewBox="0 0 1800 1200">
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0f1b26"/>
+      <stop offset="0.55" stop-color="#243a4a"/>
+      <stop offset="1" stop-color="#14202a"/>
+    </linearGradient>
+    <linearGradient id="river" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1e3444"/>
+      <stop offset="1" stop-color="#0c151c"/>
+    </linearGradient>
+    <linearGradient id="tram" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f2c56e"/>
+      <stop offset="1" stop-color="#c88b35"/>
+    </linearGradient>
+  </defs>
+  <rect width="1800" height="1200" fill="url(#night)"/>
+  <g fill="#eff0e9" opacity="0.55">
+    <circle cx="320" cy="150" r="2"/><circle cx="520" cy="96" r="1.6"/><circle cx="910" cy="130" r="2"/>
+    <circle cx="1260" cy="82" r="1.6"/><circle cx="1500" cy="160" r="2"/><circle cx="1640" cy="110" r="1.4"/>
+  </g>
+  <circle cx="1420" cy="196" r="64" fill="#f4e6c4" opacity="0.86"/>
+  <circle cx="1420" cy="196" r="104" fill="#f4e6c4" opacity="0.08"/>
+  <g fill="#0a1117">
+    <rect x="0" y="500" width="220" height="170"/>
+    <rect x="242" y="448" width="140" height="222"/>
+    <rect x="404" y="526" width="190" height="144"/>
+    <rect x="1160" y="468" width="170" height="202"/>
+    <rect x="1352" y="520" width="210" height="150"/>
+    <rect x="1584" y="430" width="216" height="240"/>
+  </g>
+  <g fill="#e9b55a">
+    <rect x="274" y="488" width="20" height="28"/><rect x="312" y="488" width="20" height="28"/>
+    <rect x="274" y="538" width="20" height="28"/>
+    <rect x="1200" y="508" width="22" height="30"/><rect x="1242" y="508" width="22" height="30"/>
+    <rect x="1622" y="470" width="24" height="32"/><rect x="1666" y="470" width="24" height="32"/><rect x="1622" y="528" width="24" height="32"/>
+  </g>
+  <rect x="0" y="660" width="1800" height="540" fill="url(#river)"/>
+  <g opacity="0.35" stroke="#8fb4c9" stroke-width="3">
+    <path d="M140 760 H 560"/><path d="M820 830 H 1280"/><path d="M260 930 H 700"/><path d="M1080 1010 H 1560"/>
+    <path d="M520 1090 H 960"/><path d="M1220 730 H 1640"/>
+  </g>
+  <g transform="translate(0 590)">
+    <rect width="1800" height="78" fill="#0c141b"/>
+    <rect x="0" y="18" width="1800" height="8" fill="#2a3d4c"/>
+    <g fill="#15222c">
+      <rect x="150" y="78" width="44" height="300"/>
+      <rect x="630" y="78" width="44" height="300"/>
+      <rect x="1130" y="78" width="44" height="300"/>
+      <rect x="1600" y="78" width="44" height="300"/>
+    </g>
+    <g stroke="#9bb7c9" stroke-width="4" fill="none" opacity="0.65">
+      <path d="M172 78 C 230 150, 320 190, 430 190"/>
+      <path d="M652 78 C 720 140, 800 170, 900 170"/>
+      <path d="M1152 78 C 1220 150, 1300 190, 1400 190"/>
+    </g>
+  </g>
+  <g transform="translate(560 476)">
+    <rect width="680" height="190" rx="34" fill="url(#tram)" stroke="#10151a" stroke-width="8"/>
+    <rect x="34" y="34" width="612" height="96" rx="10" fill="#1b2a35"/>
+    <g fill="#fae3a8">
+      <rect x="58" y="48" width="82" height="68" rx="6"/><rect x="156" y="48" width="82" height="68" rx="6"/>
+      <rect x="254" y="48" width="82" height="68" rx="6"/><rect x="352" y="48" width="82" height="68" rx="6"/>
+      <rect x="450" y="48" width="82" height="68" rx="6"/><rect x="548" y="48" width="74" height="68" rx="6"/>
+    </g>
+    <circle cx="128" cy="158" r="17" fill="#fff0c4"/><circle cx="552" cy="158" r="17" fill="#fff0c4"/>
+    <rect x="0" y="150" width="680" height="40" fill="#8d5a20" opacity="0.85"/>
+  </g>
+  <g transform="translate(560 476)" opacity="0.28">
+    <rect y="270" width="680" height="200" rx="30" fill="#e7b45a"/>
+  </g>
+  <text x="900" y="1124" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="34" fill="#c7d5df">Мост между двумя остановками — и ни одного лишнего огня.</text>
+  <text x="1740" y="1160" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="24" fill="#7f94a4">02 / 03</text>
+</svg>

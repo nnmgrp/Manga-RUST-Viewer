@@ -1,0 +1,2249 @@
+mod chapters;
+mod comments;
+mod end_page;
+mod feed;
+mod nav;
+mod render;
+
+use comments::{load_comments_api, post_comment_api};
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::{Rc, Weak};
+use wasm_bindgen::prelude::*;
+use wasm_bindgen::JsCast;
+use wasm_bindgen_futures::{spawn_local, JsFuture};
+use web_sys::{
+    EventTarget, HtmlElement, HtmlImageElement, KeyboardEvent, PointerEvent, Response, ShadowRoot,
+    UrlSearchParams,
+};
+
+use crate::dom::{self, div, document, img, qs, set_hidden, set_text, target_inside, ListenerSet};
+use crate::icons;
+use crate::manifest::{
+    absolutize, manifest_to_absolute, AuthConfig, ChapterEntry, ChaptersIndex, Comment,
+    CommentsApiMutation, CommentsApiPage, CommentsData, Manifest, Page,
+};
+use crate::settings::{self, StoredSettings};
+
+// Реестр живых экземпляров читалки: ключ — элемент <manga-reader>,
+// значение — слабая ссылка на приложение. Нужен для JS API
+// (set_manifest_data), чтобы найти приложение по элементу.
+// JsValue не реализует Hash, поэтому — Vec с линейным поиском:
+// экземпляров читалки на странице единицы.
+thread_local! {
+    static APPS: RefCell<Vec<(JsValue, Weak<RefCell<ReaderApp>>)>> =
+        RefCell::new(Vec::new());
+}
+
+/// Источник данных главы: URL манифеста или объект, переданный из JS
+/// через set_manifest_data.
+#[derive(Clone)]
+enum ManifestSource {
+    Url(String),
+    Inline(Manifest),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Single,
+    Feed,
+    Double,
+}
+
+impl Mode {
+    fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "single" | "page" => Some(Self::Single),
+            "feed" | "strip" | "webtoon" | "scroll" => Some(Self::Feed),
+            "double" | "spread" => Some(Self::Double),
+            _ => None,
+        }
+    }
+
+    fn css(self) -> &'static str {
+        match self {
+            Self::Single => "mode-single",
+            Self::Feed => "mode-feed",
+            Self::Double => "mode-double",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Fit {
+    Original,
+    Width,
+    Height,
+}
+
+impl Fit {
+    fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "original" | "1:1" | "1-1" | "native" => Some(Self::Original),
+            "width" | "fit-width" | "fit_width" | "by-width" => Some(Self::Width),
+            "height" | "fit-height" | "fit_height" | "screen" => Some(Self::Height),
+            _ => None,
+        }
+    }
+
+    fn css(self) -> &'static str {
+        match self {
+            Self::Original => "fit-original",
+            Self::Width => "fit-width",
+            Self::Height => "fit-height",
+        }
+    }
+
+    fn stored(self) -> &'static str {
+        match self {
+            Self::Original => "original",
+            Self::Width => "width",
+            Self::Height => "height",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Theme {
+    Auto,
+    Light,
+    Dark,
+}
+
+impl Theme {
+    fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" | "system" => Some(Self::Auto),
+            "light" | "white" => Some(Self::Light),
+            "dark" | "black" => Some(Self::Dark),
+            _ => None,
+        }
+    }
+
+    fn css(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    fn stored(self) -> &'static str {
+        self.css()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Direction {
+    Rtl,
+    Ltr,
+}
+
+impl Direction {
+    fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "rtl" | "right-to-left" | "jp" | "manga" => Some(Self::Rtl),
+            "ltr" | "left-to-right" => Some(Self::Ltr),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn stored(self) -> &'static str {
+        match self {
+            Self::Rtl => "rtl",
+            Self::Ltr => "ltr",
+        }
+    }
+
+    pub(crate) fn label_short(self) -> &'static str {
+        match self {
+            Self::Rtl => "RTL",
+            Self::Ltr => "LTR",
+        }
+    }
+
+    pub(crate) fn label_long(self) -> &'static str {
+        match self {
+            Self::Rtl => "справа налево (RTL)",
+            Self::Ltr => "слева направо (LTR)",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CommentsLayout {
+    Auto,
+    Pinned,
+    Floating,
+    Bottom,
+}
+
+impl CommentsLayout {
+    fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "pinned" | "side" | "right" => Some(Self::Pinned),
+            "floating" | "float" | "overlay" => Some(Self::Floating),
+            "bottom" | "sheet" => Some(Self::Bottom),
+            _ => None,
+        }
+    }
+
+    fn css(self) -> &'static str {
+        match self {
+            Self::Auto => "layout-auto",
+            Self::Pinned => "layout-pinned",
+            Self::Floating => "layout-floating",
+            Self::Bottom => "layout-bottom",
+        }
+    }
+
+    fn stored(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Pinned => "pinned",
+            Self::Floating => "floating",
+            Self::Bottom => "bottom",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CommentsTab {
+    Page,
+    Chapter,
+}
+
+impl CommentsTab {
+    fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "page" | "pages" => Some(Self::Page),
+            "chapter" | "all" => Some(Self::Chapter),
+            _ => None,
+        }
+    }
+
+    fn stored(self) -> &'static str {
+        match self {
+            Self::Page => "page",
+            Self::Chapter => "chapter",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Spread {
+    pub pages: Vec<usize>,
+}
+
+pub struct FeedPage {
+    pub wrapper: HtmlElement,
+    pub img: HtmlImageElement,
+    pub src_set: bool,
+}
+
+pub struct PtrStart {
+    pub x: f64,
+    pub y: f64,
+    pub time: f64,
+    pub mode: Mode,
+}
+
+#[derive(Clone, Copy)]
+pub struct FlowScrollState {
+    pub scroll: f64,
+    pub comments_offset: f64,
+    pub reading_comments: bool,
+    pub near_top: bool,
+}
+
+pub struct DomRefs {
+    pub app: HtmlElement,
+    pub main: HtmlElement,
+    pub comments_panel: HtmlElement,
+    pub top: HtmlElement,
+    pub chrome_hotspot: HtmlElement,
+    pub chapters_toggle: HtmlElement,
+    pub chapters_sheet: HtmlElement,
+    pub chapters_scrim: HtmlElement,
+    pub chapters_list: HtmlElement,
+    pub chapters_close: HtmlElement,
+    pub series: HtmlElement,
+    pub chapter_title: HtmlElement,
+    pub chapter_badge: HtmlElement,
+    pub page_current: HtmlElement,
+    pub page_total: HtmlElement,
+    pub progress_fill: HtmlElement,
+    pub mode_btns: Vec<(Mode, HtmlElement)>,
+    pub fit_btns: Vec<(Fit, HtmlElement)>,
+    pub comments_toggle: HtmlElement,
+    pub comments_badge: HtmlElement,
+    pub settings_toggle: HtmlElement,
+    pub settings_wrap: HtmlElement,
+    pub settings_pop: HtmlElement,
+    pub theme_opts: Vec<(Theme, HtmlElement)>,
+    pub layout_opts: Vec<(CommentsLayout, HtmlElement)>,
+    pub dir_opts: Vec<(Direction, HtmlElement)>,
+    pub dir_hint: HtmlElement,
+    pub single_view: HtmlElement,
+    pub single_viewport: HtmlElement,
+    pub single_img: HtmlImageElement,
+    pub horiz_progress: HtmlElement,
+    pub horiz_scroll: HtmlElement,
+    pub nav_lefts: Vec<HtmlElement>,
+    pub nav_rights: Vec<HtmlElement>,
+    pub feed_scroll: HtmlElement,
+    pub feed_track: HtmlElement,
+    pub feed_end: HtmlElement,
+    pub double_view: HtmlElement,
+    pub spread_layers: Vec<HtmlElement>,
+    pub chapter_end: HtmlElement,
+    pub loading_overlay: HtmlElement,
+    pub error_overlay: HtmlElement,
+    pub error_text: HtmlElement,
+    pub retry_btn: HtmlElement,
+    pub toast: HtmlElement,
+    pub cp_total: HtmlElement,
+    pub cp_close: HtmlElement,
+    pub cp_tabs: Vec<(CommentsTab, HtmlElement)>,
+    pub cp_context: HtmlElement,
+    pub cp_pending: HtmlElement,
+    pub cp_pending_num: HtmlElement,
+    pub cp_scroll: HtmlElement,
+    pub cp_list: HtmlElement,
+    pub cp_compose: HtmlElement,
+    pub cp_input: web_sys::HtmlTextAreaElement,
+    pub cp_send: HtmlElement,
+}
+
+pub struct ReaderApp {
+    pub host: HtmlElement,
+    pub root: HtmlElement,
+    pub shadow: ShadowRoot,
+    pub dom: DomRefs,
+    pub standalone: bool,
+    pub manifest_url: String,
+    pub manifest: Option<Manifest>,
+    pub chapters: Vec<ChapterEntry>,
+    pub chapters_loading: bool,
+    pub chapters_loaded: bool,
+    pub chapters_error: Option<String>,
+    pub chapters_open: bool,
+    pub chapters_finished: bool,
+    pub forum_url_template: Option<String>,
+    pub forum_base_url: Option<String>,
+    pub forum_enabled: Option<bool>,
+    pub hide_forum: Option<bool>,
+    #[allow(dead_code)]
+    pub auth_config: Option<AuthConfig>,
+    pub load_token: u32,
+    pub comments: CommentsData,
+    pub comments_enabled: bool,
+    pub comments_loading: bool,
+    pub comments_loaded: bool,
+    pub comments_error: Option<String>,
+    pub comments_url: Option<String>,
+    /// URL API комментариев (вариант 3), приоритетнее comments_url.
+    pub comments_api: Option<String>,
+    /// Bearer-токен для API комментариев (передаётся атрибутом comments-token
+    /// или в манифесте; читалка не знает паролей).
+    pub comments_token: Option<String>,
+    /// author_id текущего пользователя из сессии хоста (для «мой комментарий»).
+    pub my_author_id: Option<String>,
+    /// Идёт ли сейчас отправка (защита от двойного POST).
+    pub comments_sending: bool,
+    /// id комментариев, для которых лайк сейчас выполняется
+    /// (защита от двойного клика).
+    pub comments_liking: HashSet<String>,
+    /// URL API комментариев, переданный именно хостом (атрибут/query).
+    /// Сохраняется при reload() и переключении глав.
+    pub host_comments_api: Option<String>,
+    /// Токен запроса комментариев: инвалидирует устаревшие ответы
+    /// при смене токена/главы.
+    pub comments_req_token: u32,
+    /// Право модерации из ответа API (`data.canModerate`).
+    pub can_moderate: bool,
+    /// ID комментария, у которого сейчас открыто меню «⋮».
+    pub open_comment_menu: Option<String>,
+    /// Двухшаговое подтверждение деструктивного действия внутри меню «⋮»:
+    /// `(comment_id, "delete" | "hide")`.
+    pub confirm_comment_action: Option<(String, &'static str)>,
+    /// Управляемые таймеры вместо Closure::forget().
+    pub spread_timer: Option<dom::TimeoutGuard>,
+    pub chrome_timer: Option<dom::TimeoutGuard>,
+    pub page_urls: Vec<String>,
+    pub spreads: Vec<Spread>,
+    pub spread_index: usize,
+    pub double_entry_page: usize,
+    pub spread_active: usize,
+    pub spread_busy: bool,
+    pub spread_token: u32,
+    pub pending_spread_steps: i32,
+    pub spread_pending_target: usize,
+    pub spread_pending_delta: i32,
+    pub spread_pending_incoming: usize,
+    /// Слушатели уровня приложения: живут до detach_listeners().
+    pub listeners: ListenerSet,
+    /// Слушатели, привязанные к перерисовке конкретных блоков UI.
+    pub comments_listeners: ListenerSet,
+    pub chapters_listeners: ListenerSet,
+    pub feed_listeners: ListenerSet,
+    pub spread_listeners: ListenerSet,
+    pub end_listeners: ListenerSet,
+    /// Манифест, переданный из JS через set_manifest_data (без URL).
+    pub inline_manifest: Option<Manifest>,
+    /// Последнее значение, отправленное в mrv-page-change (для дедупликации).
+    pub emitted_page: Option<u32>,
+    pub mode: Mode,
+    pub fit: Fit,
+    pub theme: Theme,
+    pub direction: Direction,
+    pub comments_layout: CommentsLayout,
+    pub comments_tab: CommentsTab,
+    pub comments_open: bool,
+    pub comments_thread_page: usize,
+    pub pending_page: Option<usize>,
+    pub comments_scroll_mem: HashMap<usize, i32>,
+    pub chapter_scroll: i32,
+    pub likes: HashSet<String>,
+    pub current_page: usize,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub settings_open: bool,
+    pub end_screen: bool,
+    pub chrome_hidden: bool,
+    pub chrome_token: u32,
+    pub feed_pages: Vec<FeedPage>,
+    pub feed_current: usize,
+    pub feed_raf_pending: bool,
+    pub preload_imgs: HashMap<usize, HtmlImageElement>,
+    pub ptr_start: Option<PtrStart>,
+    pub slider_dragging: bool,
+    pub explicit_mode: Option<Mode>,
+    pub explicit_direction: Option<Direction>,
+    /// Ручные переопределения направления чтения по ключу серии.
+    pub series_directions: HashMap<String, Direction>,
+    /// Ключ серии текущей главы (seriesId → series → chaptersUrl).
+    pub current_series_key: Option<String>,
+    /// Направление, указанное автором/манифестом главы (`readingDirection`).
+    pub recommended_direction: Option<Direction>,
+    /// Показывали ли уже напоминание при входе в Double с неавторским направлением.
+    pub double_dir_warned: bool,
+    pub self_ref: Weak<RefCell<ReaderApp>>,
+}
+
+impl ReaderApp {
+    pub fn create(host: HtmlElement, root: HtmlElement, shadow: ShadowRoot) -> Rc<RefCell<Self>> {
+        let standalone = host.has_attribute("standalone");
+        let params = if standalone {
+            parse_query_params()
+        } else {
+            HashMap::new()
+        };
+        let get = |name: &str| -> Option<String> {
+            params
+                .get(name)
+                .cloned()
+                .or_else(|| host.get_attribute(name))
+        };
+        let stored = settings::load();
+        let series_directions = stored
+            .series_directions
+            .iter()
+            .filter_map(|(k, v)| {
+                let key = k.trim();
+                (!key.is_empty())
+                    .then(|| Direction::parse(v).map(|dir| (key.to_string(), dir)))
+                    .flatten()
+            })
+            .collect();
+
+        let theme = get("theme")
+            .as_deref()
+            .and_then(Theme::parse)
+            .or_else(|| stored.theme.as_deref().and_then(Theme::parse))
+            .unwrap_or(Theme::Light);
+        let fit = get("fit")
+            .as_deref()
+            .and_then(Fit::parse)
+            .or_else(|| stored.fit.as_deref().and_then(Fit::parse))
+            .unwrap_or(Fit::Height);
+        let comments_layout = get("comments-layout")
+            .as_deref()
+            .and_then(CommentsLayout::parse)
+            .or_else(|| {
+                stored
+                    .comments_layout
+                    .as_deref()
+                    .and_then(CommentsLayout::parse)
+            })
+            .unwrap_or(CommentsLayout::Auto);
+        let comments_tab = get("comments-tab")
+            .as_deref()
+            .and_then(CommentsTab::parse)
+            .or_else(|| stored.comments_tab.as_deref().and_then(CommentsTab::parse))
+            .unwrap_or(CommentsTab::Page);
+        let explicit_mode = get("mode").as_deref().and_then(Mode::parse);
+        let explicit_direction = get("direction").as_deref().and_then(Direction::parse);
+        let explicit_comments_open = get("comments").and_then(|value| match value.as_str() {
+            "open" | "1" | "true" | "on" => Some(true),
+            "closed" | "0" | "false" | "off" => Some(false),
+            _ => None,
+        });
+        let comments_open = explicit_comments_open
+            .or(stored.comments_open)
+            .unwrap_or_else(|| viewport_width_hint(&host) >= 1080);
+        let comments_enabled = !matches!(
+            get("comments").as_deref().map(str::trim),
+            Some("off" | "0" | "false" | "no")
+        );
+        let host_comments_api = host
+            .get_attribute("comments-api")
+            .as_deref()
+            .and_then(normalize_opt_attr)
+            .and_then(|value| safe_url_strict(&value));
+        let comments_token = host
+            .get_attribute("comments-token")
+            .as_deref()
+            .and_then(normalize_opt_attr);
+        let my_author_id = host
+            .get_attribute("comments-me")
+            .as_deref()
+            .and_then(normalize_opt_attr);
+
+        let manifest_raw = get("manifest").unwrap_or_else(|| {
+            if standalone {
+                "/demo/chapters/manga/manifest.json".to_string()
+            } else {
+                String::new()
+            }
+        });
+        let manifest_url = if manifest_raw.is_empty() {
+            String::new()
+        } else {
+            manifest_to_absolute(&manifest_raw)
+        };
+
+        let home_url = host.get_attribute("home-url");
+        let dom_refs = build_dom(&root, home_url.as_deref());
+
+        let app = Rc::new(RefCell::new(ReaderApp {
+            host,
+            root,
+            shadow,
+            dom: dom_refs,
+            standalone,
+            manifest_url,
+            manifest: None,
+            chapters: Vec::new(),
+            chapters_loading: false,
+            chapters_loaded: true,
+            chapters_error: None,
+            chapters_open: false,
+            chapters_finished: false,
+            forum_url_template: None,
+            forum_base_url: None,
+            forum_enabled: None,
+            hide_forum: None,
+            auth_config: None,
+            load_token: 0,
+            comments: CommentsData::default(),
+            comments_enabled,
+            comments_loading: false,
+            comments_loaded: false,
+            comments_error: None,
+            comments_url: None,
+            comments_api: host_comments_api.clone(),
+            comments_token,
+            my_author_id,
+            comments_sending: false,
+            comments_liking: HashSet::new(),
+            host_comments_api,
+            comments_req_token: 0,
+            can_moderate: false,
+            open_comment_menu: None,
+            confirm_comment_action: None,
+            spread_timer: None,
+            chrome_timer: None,
+            page_urls: Vec::new(),
+            spreads: Vec::new(),
+            spread_index: 0,
+            double_entry_page: 0,
+            spread_active: 0,
+            spread_busy: false,
+            spread_token: 0,
+            pending_spread_steps: 0,
+            spread_pending_target: 0,
+            spread_pending_delta: 0,
+            spread_pending_incoming: 1,
+            listeners: ListenerSet::default(),
+            comments_listeners: ListenerSet::default(),
+            chapters_listeners: ListenerSet::default(),
+            feed_listeners: ListenerSet::default(),
+            spread_listeners: ListenerSet::default(),
+            end_listeners: ListenerSet::default(),
+            inline_manifest: None,
+            emitted_page: None,
+            mode: Mode::Single,
+            fit,
+            theme,
+            direction: Direction::Rtl,
+            comments_layout,
+            comments_tab,
+            comments_open,
+            comments_thread_page: 0,
+            pending_page: None,
+            comments_scroll_mem: HashMap::new(),
+            chapter_scroll: 0,
+            likes: HashSet::new(),
+            current_page: 0,
+            loading: true,
+            error: None,
+            settings_open: false,
+            end_screen: false,
+            chrome_hidden: false,
+            chrome_token: 0,
+            feed_pages: Vec::new(),
+            feed_current: 0,
+            feed_raf_pending: false,
+            preload_imgs: HashMap::new(),
+            ptr_start: None,
+            slider_dragging: false,
+            explicit_mode,
+            explicit_direction,
+            series_directions,
+            current_series_key: None,
+            recommended_direction: None,
+            double_dir_warned: false,
+            self_ref: Weak::new(),
+        }));
+
+        app.borrow_mut().self_ref = Rc::downgrade(&app);
+        let host_key = JsValue::from(&app.borrow().host);
+        APPS.with(|registry| {
+            let mut registry = registry.borrow_mut();
+            // Выкидываем мёртвые записи, затем регистрируем этот элемент.
+            registry.retain(|(_, weak)| weak.strong_count() > 0);
+            registry.push((host_key, Rc::downgrade(&app)));
+        });
+        let listeners = attach_events(&app);
+        {
+            let mut state = app.borrow_mut();
+            state.listeners = listeners;
+            state.refresh_shell_classes();
+            state.refresh_controls();
+            state.refresh_overlays();
+        }
+        start_manifest_load(&app);
+        app
+    }
+
+    pub fn stored_settings(&self) -> StoredSettings {
+        StoredSettings {
+            theme: Some(self.theme.stored().to_string()),
+            fit: Some(self.fit.stored().to_string()),
+            series_directions: self
+                .series_directions
+                .iter()
+                .map(|(k, v)| (k.clone(), v.stored().to_string()))
+                .collect(),
+            comments_layout: Some(self.comments_layout.stored().to_string()),
+            comments_open: Some(self.comments_open),
+            comments_tab: Some(self.comments_tab.stored().to_string()),
+        }
+    }
+
+    pub fn persist(&self) {
+        settings::save(&self.stored_settings());
+    }
+
+    pub fn total_pages(&self) -> usize {
+        self.page_urls.len()
+    }
+
+    pub fn page_title(&self, index: usize) -> String {
+        self.manifest
+            .as_ref()
+            .and_then(|m| m.pages.get(index))
+            .and_then(|p| p.title.clone())
+            .unwrap_or_else(|| format!("Страница {}", index + 1))
+    }
+
+    /// Включить манифест, переданный из JS (set_manifest_data).
+    /// Главы/комментарии при этом могут остаться URL-ами (chaptersUrl/commentsUrl).
+    pub fn use_inline_manifest(&mut self, manifest: Manifest) {
+        self.inline_manifest = Some(manifest);
+        self.manifest_url = String::new();
+        self.emitted_page = None;
+        self.reload();
+        if let Some(rc) = self.self_ref.upgrade() {
+            spawn_local(async move {
+                start_manifest_load(&rc);
+            });
+        }
+    }
+
+    pub fn on_attribute_changed(&mut self, name: &str, new_value: Option<String>) {
+        let value = new_value.unwrap_or_default();
+        match name {
+            "theme" => {
+                if let Some(theme) = Theme::parse(&value) {
+                    self.set_theme_user(theme);
+                }
+            }
+            "mode" => {
+                if let Some(mode) = Mode::parse(&value) {
+                    self.explicit_mode = Some(mode);
+                    if self.manifest.is_some() {
+                        self.switch_mode(mode, false);
+                    }
+                }
+            }
+            "fit" => {
+                if let Some(fit) = Fit::parse(&value) {
+                    self.set_fit_user(fit);
+                }
+            }
+            "direction" => {
+                if let Some(dir) = Direction::parse(&value) {
+                    self.explicit_direction = Some(dir);
+                    self.direction = dir;
+                    self.double_dir_warned = false;
+                    self.refresh_shell_classes();
+                    self.refresh_controls();
+                }
+            }
+            "comments-layout" => {
+                if let Some(layout) = CommentsLayout::parse(&value) {
+                    self.set_comments_layout_user(layout);
+                }
+            }
+            "comments-tab" => {
+                if let Some(tab) = CommentsTab::parse(&value) {
+                    self.set_comments_tab_user(tab);
+                }
+            }
+            "comments" => {
+                let trimmed = value.trim();
+                let enabled = !matches!(trimmed, "off" | "0" | "false" | "no");
+                let was_enabled = self.comments_enabled;
+                if !enabled {
+                    self.comments_open = false;
+                } else {
+                    match trimmed {
+                        "open" | "1" | "true" | "on" => self.comments_open = true,
+                        "closed" | "0" | "false" | "off" => self.comments_open = false,
+                        _ => {}
+                    }
+                }
+                self.comments_enabled = enabled;
+                self.persist();
+                self.refresh_shell_classes();
+                self.refresh_controls();
+                self.refresh_comments_ui();
+                // Если включили комментарии на лету (off→open), а данные
+                // загружены как «нет комментариев» — перезапустить загрузку.
+                if enabled && !was_enabled && self.manifest.is_some() {
+                    self.comments_loaded = false;
+                    self.comments_loading = false;
+                    if let Some(api) = self.comments_api.clone() {
+                        if let Some(rc) = self.self_ref.upgrade() {
+                            spawn_local(async move {
+                                spawn_comments_load(&rc, api);
+                            });
+                        }
+                    } else if let Some(url) = self.comments_url.clone() {
+                        if let Some(rc) = self.self_ref.upgrade() {
+                            let url = url.clone();
+                            self.comments_req_token = self.comments_req_token.wrapping_add(1);
+                            let req_load_token = self.load_token;
+                            let req_comments_token = self.comments_req_token;
+                            spawn_local(async move {
+                                let result = fetch_text(&url).await.and_then(|text| {
+                                    serde_json::from_str::<CommentsData>(&text)
+                                        .map_err(|e| format!("Ошибка JSON комментариев: {e}"))
+                                });
+                                if let Ok(mut app) = rc.try_borrow_mut() {
+                                    if app.load_token != req_load_token
+                                        || app.comments_req_token != req_comments_token
+                                    {
+                                        return;
+                                    }
+                                    app.apply_comments(result);
+                                }
+                            });
+                        }
+                    } else {
+                        self.apply_no_comments();
+                    }
+                }
+            }
+            "comments-api" => {
+                let next = normalize_opt_attr(&value).and_then(|value| safe_url_strict(&value));
+                if next != self.host_comments_api {
+                    self.host_comments_api = next;
+                    self.comments_api = self.host_comments_api.clone();
+                    if self.manifest.is_some() && self.comments_enabled {
+                        self.reload();
+                        if let Some(rc) = self.self_ref.upgrade() {
+                            spawn_local(async move {
+                                start_manifest_load(&rc);
+                            });
+                        }
+                    } else {
+                        self.refresh_comments_ui();
+                    }
+                }
+            }
+            "comments-token" => {
+                let next = normalize_opt_attr(&value);
+                if next != self.comments_token {
+                    self.comments_token = next;
+                    self.can_moderate = false;
+                    self.open_comment_menu = None;
+                    self.confirm_comment_action = None;
+                    if self.manifest.is_some()
+                        && self.comments_enabled
+                        && self.comments_api.is_some()
+                    {
+                        if let Some(rc) = self.self_ref.upgrade() {
+                            spawn_local(async move {
+                                let api = rc.try_borrow().ok().and_then(|app| {
+                                    if app.comments_enabled && app.manifest.is_some() {
+                                        app.comments_api.clone()
+                                    } else {
+                                        None
+                                    }
+                                });
+                                if let Some(api) = api {
+                                    spawn_comments_load(&rc, api);
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+            "comments-me" => {
+                let next = normalize_opt_attr(&value);
+                if next != self.my_author_id {
+                    self.my_author_id = next;
+                    if self.comments_open && self.mode != Mode::Double && self.comments_loaded {
+                        self.render_comments_list();
+                    }
+                }
+            }
+            "manifest" => {
+                let url = manifest_to_absolute(&value);
+                if url != self.manifest_url {
+                    self.manifest_url = url;
+                    self.inline_manifest = None;
+                    self.reload();
+                    // Атрибут может быть выставлен хостом (SPA/Vue) уже после
+                    // подключения элемента — после reload нужно реально
+                    // запустить загрузку, иначе читалка останется на «Загрузка…».
+                    if let Some(rc) = self.self_ref.upgrade() {
+                        spawn_local(async move {
+                            start_manifest_load(&rc);
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn reload(&mut self) {
+        self.manifest = None;
+        self.current_series_key = None;
+        self.recommended_direction = None;
+        self.double_dir_warned = false;
+        self.chapters_open = false;
+        self.comments = CommentsData::default();
+        self.comments_loaded = false;
+        self.comments_loading = false;
+        self.comments_error = None;
+        self.comments_url = None;
+        self.comments_req_token = self.comments_req_token.wrapping_add(1);
+        self.comments_api = self.host_comments_api.clone();
+        self.comments_sending = false;
+        self.comments_liking.clear();
+        self.can_moderate = false;
+        self.open_comment_menu = None;
+        self.confirm_comment_action = None;
+        self.spread_timer = None;
+        self.chrome_timer = None;
+        self.page_urls.clear();
+        self.spreads.clear();
+        self.feed_pages.clear();
+        self.feed_track_reset();
+        self.preload_imgs.clear();
+        self.current_page = 0;
+        self.emitted_page = None;
+        self.error = None;
+        self.loading = true;
+        self.end_screen = false;
+        set_hidden(&self.dom.series, true);
+        set_text(&self.dom.series, "");
+        set_text(&self.dom.chapter_title, "Загрузка…");
+        set_hidden(&self.dom.chapter_badge, true);
+        set_text(&self.dom.chapter_badge, "");
+        self.reset_spread_layers();
+        self.refresh_shell_classes();
+        self.refresh_controls();
+        self.refresh_overlays();
+        self.reset_comments_dom();
+    }
+
+    pub fn apply_load_error(&mut self, message: String) {
+        self.loading = false;
+        self.error = Some(message.clone());
+        self.emit(
+            "mrv-error",
+            &js_object(&[("message", JsValue::from_str(&message))]),
+        );
+        self.refresh_overlays();
+        self.refresh_controls();
+    }
+
+    pub fn feed_track_reset(&self) {
+        self.dom.feed_track.set_inner_html("");
+    }
+
+    /// Полное снятие слушателей (элемент отключён от DOM). Разрывает цикл
+    /// «замыкания → Rc<ReaderApp> → слушатели», иначе приложение и его DOM
+    /// остаются в памяти после каждого mount/unmount.
+    pub fn detach_listeners(&mut self) {
+        self.spread_timer = None;
+        self.chrome_timer = None;
+        self.listeners.clear();
+        self.comments_listeners.clear();
+        self.chapters_listeners.clear();
+        self.feed_listeners.clear();
+        self.spread_listeners.clear();
+        self.end_listeners.clear();
+        APPS.with(|registry| {
+            registry
+                .borrow_mut()
+                .retain(|(key, _)| *key != JsValue::from(&self.host));
+        });
+    }
+
+    /// Повторное подключение элемента к DOM: восстановить слушатели и UI.
+    pub fn reattach(rc: &Rc<RefCell<ReaderApp>>) {
+        let need_manifest_load = {
+            let Ok(mut app) = rc.try_borrow_mut() else {
+                return;
+            };
+            app.detach_listeners();
+            app.self_ref = Rc::downgrade(rc);
+            APPS.with(|registry| {
+                let mut registry = registry.borrow_mut();
+                registry.retain(|(_, weak)| weak.strong_count() > 0);
+                registry.push((JsValue::from(&app.host), Rc::downgrade(rc)));
+            });
+            app.manifest.is_none() && !app.loading && app.error.is_none()
+        };
+        let listeners = attach_events(rc);
+        {
+            let Ok(mut app) = rc.try_borrow_mut() else {
+                return;
+            };
+            app.listeners = listeners;
+            if app.manifest.is_some() {
+                app.refresh_shell_classes();
+                app.build_feed_pages();
+                if app.mode == Mode::Feed {
+                    app.setup_feed_mode(false);
+                } else if app.mode == Mode::Double {
+                    app.render_spread();
+                }
+                app.render_end_pages();
+                if app.chapters_open || !app.chapters.is_empty() || app.chapters_error.is_some() {
+                    app.render_chapters_list();
+                }
+                if app.comments_open && app.mode != Mode::Double {
+                    app.render_comments_list();
+                }
+            }
+            app.refresh_shell_classes();
+            app.refresh_controls();
+            app.refresh_overlays();
+        }
+        if need_manifest_load {
+            start_manifest_load(rc);
+        }
+    }
+
+    /// Событие на элементе-хосте: сайт подписывается через
+    /// `el.addEventListener("mrv-…", …)`. bubbles + composed — чтобы событие
+    /// гарантированно поднималось выше Shadow DOM.
+    pub fn emit(&self, name: &str, detail: &JsValue) {
+        let init = web_sys::CustomEventInit::new();
+        init.set_bubbles(true);
+        init.set_composed(true);
+        init.set_detail(detail);
+        if let Ok(event) = web_sys::CustomEvent::new_with_event_init_dict(name, &init) {
+            let _ = self.host.dispatch_event(&event);
+        }
+    }
+
+    /// mrv-page-change: текущая страница изменилась (нумерация с 1).
+    /// Вызывается из refresh_controls, дубли отбрасываются.
+    pub fn emit_page_change(&mut self) {
+        let total = self.total_pages();
+        if self.manifest.is_none() || self.loading || total == 0 {
+            return;
+        }
+        let page = (self.current_page + 1) as u32;
+        if self.emitted_page == Some(page) {
+            return;
+        }
+        self.emitted_page = Some(page);
+        self.emit(
+            "mrv-page-change",
+            &js_object(&[
+                ("page", JsValue::from(page)),
+                ("pages", JsValue::from(total as u32)),
+            ]),
+        );
+    }
+}
+
+fn viewport_width_hint(host: &HtmlElement) -> i32 {
+    let host_w = host.client_width();
+    if host_w > 0 {
+        host_w
+    } else {
+        dom::window()
+            .inner_width()
+            .ok()
+            .and_then(|v| v.as_f64())
+            .unwrap_or(1280.0) as i32
+    }
+}
+
+/// Объект detail для событий: пары ключ–значение в простой JS-объект.
+fn js_object(pairs: &[(&str, JsValue)]) -> JsValue {
+    let object = js_sys::Object::new();
+    for (key, value) in pairs {
+        let _ = js_sys::Reflect::set(&object, &JsValue::from_str(key), value);
+    }
+    object.into()
+}
+
+/// Вернуть фокус хосту, не прокручивая страницу (`preventScroll`).
+/// `FocusOptions` в web-sys не подключён, поэтому options передаём через Reflect.
+fn focus_host_without_scroll(host: &HtmlElement) {
+    let host_js: &JsValue = AsRef::<JsValue>::as_ref(host);
+    let Ok(focus) = js_sys::Reflect::get(host_js, &JsValue::from_str("focus")) else {
+        return;
+    };
+    let Some(focus) = focus.dyn_ref::<js_sys::Function>() else {
+        return;
+    };
+    let opts = js_object(&[("preventScroll", JsValue::from_bool(true))]);
+    let _ = focus.call1(host_js, &opts);
+}
+
+pub(crate) fn compute_series_key(
+    manifest: &Manifest,
+    chapters_url: Option<&str>,
+) -> Option<String> {
+    if let Some(id) = manifest
+        .series_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(format!("id:{id}"));
+    }
+    let series = manifest.series.trim();
+    if !series.is_empty() {
+        return Some(format!("series:{}", series.to_lowercase()));
+    }
+    chapters_url
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|u| format!("ch:{u}"))
+}
+
+/// База для разрешения относительных путей при inline-манифесте.
+fn document_base_href() -> String {
+    dom::window()
+        .location()
+        .href()
+        .unwrap_or_else(|_| "http://localhost/".to_string())
+}
+
+fn parse_query_params() -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let search = dom::window()
+        .location()
+        .search()
+        .unwrap_or_else(|_| String::new());
+    if let Ok(params) = UrlSearchParams::new_with_str(&search) {
+        for entry in params.entries() {
+            let Ok(entry) = entry else {
+                continue;
+            };
+            if let Ok(pair) = entry.dyn_into::<js_sys::Array>() {
+                let key = pair.get(0).as_string();
+                let value = pair.get(1).as_string();
+                if let (Some(k), Some(v)) = (key, value) {
+                    out.insert(k, v);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn qsa(root: &HtmlElement, selector: &str) -> Vec<HtmlElement> {
+    let list = root
+        .query_selector_all(selector)
+        .expect("query_selector_all");
+    (0..list.length())
+        .filter_map(|i| list.item(i))
+        .map(|node| node.unchecked_into::<HtmlElement>())
+        .collect()
+}
+
+fn escape_attr(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// Пропустить URL только если это http(s) или относительный путь/якорь.
+/// Защита от `javascript:`, `data:` и других схем в href/src.
+pub(crate) fn safe_url(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("/")
+        || lower.starts_with("./")
+        || lower.starts_with("../")
+        || lower.starts_with('#')
+    {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+/// Строгий вариант `safe_url` для сетевых URL (API, аватарки, изображения):
+/// запрещает протокол-относительные `//host`, якоря `#...` и любые схемы,
+/// кроме http/https и обычных относительных путей.
+pub(crate) fn safe_url_strict(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with('#') {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("/")
+        || lower.starts_with("./")
+        || lower.starts_with("../")
+    {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
+    let home = match home_url.and_then(safe_url) {
+        Some(url) => format!(
+            r#"<a class="icon-btn home-btn" href="{}" title="Демо-меню" aria-label="Демо-меню">{}</a>"#,
+            escape_attr(&url),
+            icons::icon("home")
+        ),
+        None => String::new(),
+    };
+    let html = format!(
+        r#"<div class="mr-app mode-single layout-auto">
+  <header class="mr-top">
+    <div class="mr-toolbar">
+      <div class="tb-left">
+        {home}
+        <div class="chapter-meta">
+          <div class="series"></div>
+          <div class="chapter-line"><span class="chapter-title">Загрузка…</span><span class="chapter-badge" hidden></span></div>
+        </div>
+        <button type="button" class="icon-btn chapters-toggle" title="Список глав" aria-label="Список глав" aria-expanded="false">{i_chapters}</button>
+      </div>
+      <div class="tb-center">
+        <div class="seg mode-seg" role="group" aria-label="Режим чтения">
+          <button type="button" class="seg-btn mode-btn" data-mode="feed" title="Вертикальная лента">{i_feed}<span class="seg-label">Лента</span></button>
+          <button type="button" class="seg-btn mode-btn" data-mode="single" title="Одностраничный режим">{i_single}<span class="seg-label">Страница</span></button>
+          <button type="button" class="seg-btn mode-btn" data-mode="double" title="Двустраничный разворот">{i_double}<span class="seg-label">Разворот</span></button>
+        </div>
+        <div class="seg fit-seg" role="group" aria-label="Масштаб страницы">
+          <button type="button" class="seg-btn fit-btn" data-fit="original" title="Натуральный размер 1:1">1:1</button>
+          <button type="button" class="seg-btn fit-btn" data-fit="width" title="Вписать по ширине экрана">Ширина</button>
+          <button type="button" class="seg-btn fit-btn" data-fit="height" title="Вписать по высоте экрана">Высота</button>
+        </div>
+      </div>
+      <div class="tb-right">
+        <div class="page-ind" title="Текущая страница"><span class="page-current">–</span><span class="page-sep">/</span><span class="page-total">–</span></div>
+        <button type="button" class="icon-btn comments-toggle" title="Комментарии" aria-label="Комментарии">{i_msg}<span class="comments-badge" hidden>0</span></button>
+        <div class="settings-wrap">
+          <button type="button" class="icon-btn settings-toggle" title="Настройки" aria-label="Настройки">{i_settings}</button>
+          <div class="settings-pop" hidden>
+            <div class="sp-section">
+              <div class="sp-label">Тема</div>
+              <div class="seg sp-seg theme-options">
+                <button type="button" class="seg-btn" data-theme-opt="auto">{i_monitor}<span>Авто</span></button>
+                <button type="button" class="seg-btn" data-theme-opt="light">{i_sun}<span>Светлая</span></button>
+                <button type="button" class="seg-btn" data-theme-opt="dark">{i_moon}<span>Тёмная</span></button>
+              </div>
+            </div>
+            <div class="sp-section">
+              <div class="sp-label">Комментарии</div>
+              <div class="seg sp-seg comments-layout-options">
+                <button type="button" class="seg-btn" data-layout-opt="auto">Авто</button>
+                <button type="button" class="seg-btn" data-layout-opt="pinned">Сбоку</button>
+                <button type="button" class="seg-btn" data-layout-opt="floating">Всплывающие</button>
+                <button type="button" class="seg-btn" data-layout-opt="bottom">Снизу</button>
+              </div>
+            </div>
+            <div class="sp-section">
+              <div class="sp-label">Направление чтения</div>
+              <div class="seg sp-seg direction-options">
+                <button type="button" class="seg-btn" data-dir-opt="rtl">RTL · справа налево</button>
+                <button type="button" class="seg-btn" data-dir-opt="ltr">LTR · слева направо</button>
+              </div>
+              <div class="sp-dir-hint" hidden></div>
+            </div>
+            <div class="sp-note">Настройки сохраняются в этом браузере.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="progress-track"><div class="progress-fill"></div></div>
+  </header>
+  <div class="chapters-scrim" aria-hidden="true"></div>
+  <section class="chapters-sheet" role="dialog" aria-label="Список глав" aria-hidden="true">
+    <div class="chapters-head">
+      <div class="chapters-heading">
+        <div class="chapters-kicker">Содержание</div>
+        <div class="chapters-heading-title">Список глав</div>
+      </div>
+      <button type="button" class="icon-btn chapters-close" title="Закрыть список глав" aria-label="Закрыть список глав">{i_x}</button>
+    </div>
+    <div class="chapters-list"></div>
+  </section>
+  <main class="mr-main">
+    <section class="mr-stage">
+      <div class="single-view">
+        <div class="single-viewport fit-height">
+          <div class="single-canvas"><img class="single-img" alt="Страница" draggable="false"></div>
+        </div>
+        <div class="horiz-scroll" hidden>
+          <div class="horiz-track"></div>
+          <div class="horiz-thumb"></div>
+        </div>
+        <button type="button" class="stage-nav nav-left" title="Назад / вперёд по направлению чтения" aria-label="Назад или вперёд">{i_chev_l}</button>
+        <button type="button" class="stage-nav nav-right" title="Назад / вперёд по направлению чтения" aria-label="Назад или вперёд">{i_chev_r}</button>
+      </div>
+      <div class="feed-view">
+        <div class="feed-scroll">
+          <div class="feed-track"></div>
+          <div class="feed-end-page" hidden></div>
+        </div>
+      </div>
+      <div class="double-view">
+        <div class="double-frame">
+          <div class="spread-layer center"><div class="spread"></div></div>
+          <div class="spread-layer" hidden><div class="spread"></div></div>
+        </div>
+        <div class="chrome-hotspot" aria-hidden="true"></div>
+        <button type="button" class="stage-nav double-nav nav-left" title="Назад / вперёд" aria-label="Назад или вперёд">{i_chev_l}</button>
+        <button type="button" class="stage-nav double-nav nav-right" title="Назад / вперёд" aria-label="Назад или вперёд">{i_chev_r}</button>
+        <div class="double-hint">Esc — выйти в одностраничный режим</div>
+      </div>
+      <div class="chapter-end" hidden></div>
+      <div class="state-overlay loading-overlay">
+        <div class="spinner"></div>
+        <div class="state-title">Загрузка главы…</div>
+      </div>
+      <div class="state-overlay error-overlay" hidden>
+        <div class="state-icon">{i_comment}</div>
+        <div class="state-title">Не удалось открыть главу</div>
+        <div class="state-text"></div>
+        <button type="button" class="btn primary retry-btn">Повторить</button>
+      </div>
+      <div class="toast" hidden></div>
+    </section>
+    <aside class="comments-panel" aria-label="Комментарии">
+      <div class="cp-head">
+        <div class="cp-top">
+          <div class="cp-title-wrap"><span class="cp-title">Комментарии</span><span class="cp-total">0</span></div>
+          <button type="button" class="icon-btn cp-close" title="Скрыть комментарии" aria-label="Скрыть комментарии">{i_x}</button>
+        </div>
+        <div class="seg cp-tabs" role="tablist" aria-label="Комментарии к странице или главе">
+          <button type="button" class="seg-btn cp-tab" data-tab="page" role="tab">К странице</button>
+          <button type="button" class="seg-btn cp-tab" data-tab="chapter" role="tab">К главе</button>
+        </div>
+        <div class="cp-context"></div>
+      </div>
+      <button type="button" class="cp-pending" hidden>Показать комментарии к стр. <span class="cp-pending-num">2</span>{i_arrow}</button>
+      <div class="cp-scroll"><div class="cp-list"></div></div>
+      <form class="cp-compose" autocomplete="off">
+        <textarea class="cp-input" rows="1" placeholder="Написать комментарий…" aria-label="Текст комментария"></textarea>
+        <button type="submit" class="icon-btn cp-send" title="Отправить комментарий" aria-label="Отправить комментарий">{i_send}</button>
+      </form>
+    </aside>
+  </main>
+</div>"#,
+        home = home,
+        i_feed = icons::icon("feed"),
+        i_single = icons::icon("single"),
+        i_double = icons::icon("double"),
+        i_chapters = icons::icon("chapters"),
+        i_msg = icons::icon("message"),
+        i_settings = icons::icon("settings"),
+        i_monitor = icons::icon("monitor"),
+        i_sun = icons::icon("sun"),
+        i_moon = icons::icon("moon"),
+        i_chev_l = icons::icon("chevron-left"),
+        i_chev_r = icons::icon("chevron-right"),
+        i_comment = icons::icon("comment"),
+        i_x = icons::icon("x"),
+        i_arrow = icons::icon("arrow-right"),
+        i_send = icons::icon("send"),
+    );
+    root.set_inner_html(&html);
+
+    let app = qs::<HtmlElement>(root, ".mr-app");
+    let main = qs::<HtmlElement>(root, ".mr-main");
+    let comments_panel = qs::<HtmlElement>(root, ".comments-panel");
+    let top = qs::<HtmlElement>(root, ".mr-top");
+    let chrome_hotspot = qs::<HtmlElement>(root, ".chrome-hotspot");
+    let chapters_toggle = qs::<HtmlElement>(root, ".chapters-toggle");
+    let chapters_sheet = qs::<HtmlElement>(root, ".chapters-sheet");
+    let chapters_scrim = qs::<HtmlElement>(root, ".chapters-scrim");
+    let chapters_list = qs::<HtmlElement>(root, ".chapters-list");
+    let chapters_close = qs::<HtmlElement>(root, ".chapters-close");
+    let series = qs::<HtmlElement>(root, ".series");
+    let chapter_title = qs::<HtmlElement>(root, ".chapter-title");
+    let chapter_badge = qs::<HtmlElement>(root, ".chapter-badge");
+    let page_current = qs::<HtmlElement>(root, ".page-current");
+    let page_total = qs::<HtmlElement>(root, ".page-total");
+    let progress_fill = qs::<HtmlElement>(root, ".progress-fill");
+    let mode_btns = vec![
+        (Mode::Feed, qs::<HtmlElement>(root, "[data-mode=\"feed\"]")),
+        (
+            Mode::Single,
+            qs::<HtmlElement>(root, "[data-mode=\"single\"]"),
+        ),
+        (
+            Mode::Double,
+            qs::<HtmlElement>(root, "[data-mode=\"double\"]"),
+        ),
+    ];
+    let fit_btns = vec![
+        (
+            Fit::Original,
+            qs::<HtmlElement>(root, "[data-fit=\"original\"]"),
+        ),
+        (Fit::Width, qs::<HtmlElement>(root, "[data-fit=\"width\"]")),
+        (
+            Fit::Height,
+            qs::<HtmlElement>(root, "[data-fit=\"height\"]"),
+        ),
+    ];
+    let comments_toggle = qs::<HtmlElement>(root, ".comments-toggle");
+    let comments_badge = qs::<HtmlElement>(root, ".comments-badge");
+    let settings_toggle = qs::<HtmlElement>(root, ".settings-toggle");
+    let settings_wrap = qs::<HtmlElement>(root, ".settings-wrap");
+    let settings_pop = qs::<HtmlElement>(root, ".settings-pop");
+    let theme_opts = vec![
+        (
+            Theme::Auto,
+            qs::<HtmlElement>(root, "[data-theme-opt=\"auto\"]"),
+        ),
+        (
+            Theme::Light,
+            qs::<HtmlElement>(root, "[data-theme-opt=\"light\"]"),
+        ),
+        (
+            Theme::Dark,
+            qs::<HtmlElement>(root, "[data-theme-opt=\"dark\"]"),
+        ),
+    ];
+    let layout_opts = vec![
+        (
+            CommentsLayout::Auto,
+            qs::<HtmlElement>(root, "[data-layout-opt=\"auto\"]"),
+        ),
+        (
+            CommentsLayout::Pinned,
+            qs::<HtmlElement>(root, "[data-layout-opt=\"pinned\"]"),
+        ),
+        (
+            CommentsLayout::Floating,
+            qs::<HtmlElement>(root, "[data-layout-opt=\"floating\"]"),
+        ),
+        (
+            CommentsLayout::Bottom,
+            qs::<HtmlElement>(root, "[data-layout-opt=\"bottom\"]"),
+        ),
+    ];
+    let dir_opts = vec![
+        (
+            Direction::Rtl,
+            qs::<HtmlElement>(root, "[data-dir-opt=\"rtl\"]"),
+        ),
+        (
+            Direction::Ltr,
+            qs::<HtmlElement>(root, "[data-dir-opt=\"ltr\"]"),
+        ),
+    ];
+    let dir_hint = qs::<HtmlElement>(root, ".sp-dir-hint");
+    let single_view = qs::<HtmlElement>(root, ".single-view");
+    let single_viewport = qs::<HtmlElement>(root, ".single-viewport");
+    let single_img = qs::<HtmlImageElement>(root, ".single-img");
+    let horiz_progress = qs::<HtmlElement>(root, ".horiz-scroll");
+    let horiz_scroll = qs::<HtmlElement>(root, ".horiz-thumb");
+    let nav_lefts = qsa(root, ".nav-left");
+    let nav_rights = qsa(root, ".nav-right");
+    let feed_scroll = qs::<HtmlElement>(root, ".feed-scroll");
+    let feed_track = qs::<HtmlElement>(root, ".feed-track");
+    let feed_end = qs::<HtmlElement>(root, ".feed-end-page");
+    let double_view = qs::<HtmlElement>(root, ".double-view");
+    let spread_layers = qsa(root, ".spread-layer");
+    let chapter_end = qs::<HtmlElement>(root, ".chapter-end");
+    let loading_overlay = qs::<HtmlElement>(root, ".loading-overlay");
+    let error_overlay = qs::<HtmlElement>(root, ".error-overlay");
+    let error_text = qs::<HtmlElement>(root, ".error-overlay .state-text");
+    let retry_btn = qs::<HtmlElement>(root, ".retry-btn");
+    let toast = qs::<HtmlElement>(root, ".toast");
+    let cp_total = qs::<HtmlElement>(root, ".cp-total");
+    let cp_close = qs::<HtmlElement>(root, ".cp-close");
+    let cp_tabs = vec![
+        (
+            CommentsTab::Page,
+            qs::<HtmlElement>(root, "[data-tab=\"page\"]"),
+        ),
+        (
+            CommentsTab::Chapter,
+            qs::<HtmlElement>(root, "[data-tab=\"chapter\"]"),
+        ),
+    ];
+    let cp_context = qs::<HtmlElement>(root, ".cp-context");
+    let cp_pending = qs::<HtmlElement>(root, ".cp-pending");
+    let cp_pending_num = qs::<HtmlElement>(root, ".cp-pending-num");
+    let cp_scroll = qs::<HtmlElement>(root, ".cp-scroll");
+    let cp_list = qs::<HtmlElement>(root, ".cp-list");
+    let cp_compose = qs::<HtmlElement>(root, ".cp-compose");
+    let cp_input = qs::<web_sys::HtmlTextAreaElement>(root, ".cp-input");
+    let cp_send = qs::<HtmlElement>(root, ".cp-send");
+
+    DomRefs {
+        app,
+        main,
+        comments_panel,
+        top,
+        chrome_hotspot,
+        chapters_toggle,
+        chapters_sheet,
+        chapters_scrim,
+        chapters_list,
+        chapters_close,
+        series,
+        chapter_title,
+        chapter_badge,
+        page_current,
+        page_total,
+        progress_fill,
+        mode_btns,
+        fit_btns,
+        comments_toggle,
+        comments_badge,
+        settings_toggle,
+        settings_wrap,
+        settings_pop,
+        theme_opts,
+        layout_opts,
+        dir_opts,
+        dir_hint,
+        single_view,
+        single_viewport,
+        single_img,
+        horiz_progress,
+        horiz_scroll,
+        nav_lefts,
+        nav_rights,
+        feed_scroll,
+        feed_track,
+        feed_end,
+        double_view,
+        spread_layers,
+        chapter_end,
+        loading_overlay,
+        error_overlay,
+        error_text,
+        retry_btn,
+        toast,
+        cp_total,
+        cp_close,
+        cp_tabs,
+        cp_context,
+        cp_pending,
+        cp_pending_num,
+        cp_scroll,
+        cp_list,
+        cp_compose,
+        cp_input,
+        cp_send,
+    }
+}
+
+fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
+    let mut listeners = ListenerSet::default();
+    let (mode_btns, fit_btns, theme_opts, layout_opts, dir_opts, cp_tabs) = {
+        let app = rc.borrow();
+        (
+            app.dom.mode_btns.clone(),
+            app.dom.fit_btns.clone(),
+            app.dom.theme_opts.clone(),
+            app.dom.layout_opts.clone(),
+            app.dom.dir_opts.clone(),
+            app.dom.cp_tabs.clone(),
+        )
+    };
+
+    for (mode, btn) in mode_btns {
+        let rc = rc.clone();
+        listeners.push(&btn, "click", move |_ev: web_sys::MouseEvent| {
+            rc.borrow_mut().set_mode_user(mode);
+        });
+    }
+    for (fit, btn) in fit_btns {
+        let rc = rc.clone();
+        listeners.push(&btn, "click", move |_ev: web_sys::MouseEvent| {
+            rc.borrow_mut().set_fit_user(fit);
+        });
+    }
+    for (theme, btn) in theme_opts {
+        let rc = rc.clone();
+        listeners.push(&btn, "click", move |_ev: web_sys::MouseEvent| {
+            rc.borrow_mut().set_theme_user(theme);
+        });
+    }
+    for (layout, btn) in layout_opts {
+        let rc = rc.clone();
+        listeners.push(&btn, "click", move |_ev: web_sys::MouseEvent| {
+            rc.borrow_mut().set_comments_layout_user(layout);
+        });
+    }
+    for (dir, btn) in dir_opts {
+        let rc = rc.clone();
+        listeners.push(&btn, "click", move |_ev: web_sys::MouseEvent| {
+            rc.borrow_mut().set_direction_user(dir);
+        });
+    }
+    for (tab, btn) in cp_tabs {
+        let rc = rc.clone();
+        listeners.push(&btn, "click", move |_ev: web_sys::MouseEvent| {
+            rc.borrow_mut().set_comments_tab_user(tab);
+        });
+    }
+
+    let refs = {
+        let app = rc.borrow();
+        EventRefs {
+            settings_toggle: app.dom.settings_toggle.clone(),
+            comments_toggle: app.dom.comments_toggle.clone(),
+            cp_close: app.dom.cp_close.clone(),
+            cp_pending: app.dom.cp_pending.clone(),
+            cp_compose: app.dom.cp_compose.clone(),
+            cp_input: app.dom.cp_input.clone(),
+            nav_lefts: app.dom.nav_lefts.clone(),
+            nav_rights: app.dom.nav_rights.clone(),
+            retry_btn: app.dom.retry_btn.clone(),
+            feed_scroll: app.dom.feed_scroll.clone(),
+            main: app.dom.main.clone(),
+            single_img: app.dom.single_img.clone(),
+            single_view: app.dom.single_view.clone(),
+            single_viewport: app.dom.single_viewport.clone(),
+            horiz_progress: app.dom.horiz_progress.clone(),
+            double_view: app.dom.double_view.clone(),
+            top: app.dom.top.clone(),
+            chrome_hotspot: app.dom.chrome_hotspot.clone(),
+            chapters_toggle: app.dom.chapters_toggle.clone(),
+            chapters_close: app.dom.chapters_close.clone(),
+            chapters_scrim: app.dom.chapters_scrim.clone(),
+            shadow: app.shadow.clone(),
+        }
+    };
+
+    {
+        let rc = rc.clone();
+        listeners.push(&refs.top, "pointerenter", move |ev: PointerEvent| {
+            rc.borrow_mut().on_chrome_header_enter(&ev);
+        });
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(&refs.top, "pointerleave", move |ev: PointerEvent| {
+            rc.borrow_mut().on_chrome_header_leave(&ev);
+        });
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(
+            &refs.chrome_hotspot,
+            "pointerenter",
+            move |ev: PointerEvent| {
+                rc.borrow_mut().on_chrome_hotspot_enter(&ev);
+            },
+        );
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(
+            &refs.chrome_hotspot,
+            "pointerleave",
+            move |ev: PointerEvent| {
+                rc.borrow_mut().on_chrome_hotspot_leave(&ev);
+            },
+        );
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(
+            &refs.chapters_toggle,
+            "click",
+            move |_ev: web_sys::MouseEvent| {
+                rc.borrow_mut().toggle_chapters();
+            },
+        );
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(
+            &refs.chapters_close,
+            "click",
+            move |_ev: web_sys::MouseEvent| {
+                rc.borrow_mut().close_chapters();
+            },
+        );
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(
+            &refs.chapters_scrim,
+            "click",
+            move |_ev: web_sys::MouseEvent| {
+                rc.borrow_mut().close_chapters();
+            },
+        );
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(
+            &refs.settings_toggle,
+            "click",
+            move |_ev: web_sys::MouseEvent| {
+                rc.borrow_mut().toggle_settings();
+            },
+        );
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(&refs.shadow, "pointerdown", move |ev: PointerEvent| {
+            let target = ev.target();
+            if let Ok(mut app) = rc.try_borrow_mut() {
+                if !target_inside(target.as_ref(), ".settings-wrap") {
+                    app.close_settings();
+                }
+                if app.open_comment_menu.is_some()
+                    && !target_inside(target.as_ref(), ".comment-menu-wrap")
+                {
+                    app.close_comment_menu();
+                }
+            }
+        });
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(
+            &refs.comments_toggle,
+            "click",
+            move |_ev: web_sys::MouseEvent| {
+                rc.borrow_mut().toggle_comments_from_button();
+            },
+        );
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(&refs.cp_close, "click", move |_ev: web_sys::MouseEvent| {
+            rc.borrow_mut().set_comments_open_user(false);
+        });
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(
+            &refs.cp_pending,
+            "click",
+            move |_ev: web_sys::MouseEvent| {
+                rc.borrow_mut().accept_pending_page();
+            },
+        );
+    }
+    {
+        let rc = rc.clone();
+        let compose = refs.cp_compose.clone();
+        let input_for_form = refs.cp_input.clone();
+        let submit_comment: Rc<dyn Fn()> = {
+            let rc = rc.clone();
+            let input = input_for_form.clone();
+            Rc::new(move || {
+                let value = input.value().trim().to_string();
+                if value.is_empty() {
+                    return;
+                }
+                let (sending, api_none) = {
+                    let Ok(app) = rc.try_borrow() else {
+                        return;
+                    };
+                    (app.comments_sending, app.comments_api.is_none())
+                };
+                if sending {
+                    return;
+                }
+                if api_none {
+                    if let Ok(mut app) = rc.try_borrow_mut() {
+                        app.show_toast("Комментарии через API не настроены");
+                    }
+                    return;
+                }
+                let text = value;
+                {
+                    let Ok(mut app) = rc.try_borrow_mut() else {
+                        return;
+                    };
+                    app.comments_sending = true;
+                    let _ = app.dom.cp_send.set_attribute("disabled", "");
+                }
+                let rc_inner = rc.clone();
+                let clear = input.clone();
+                let send_btn = {
+                    let Ok(app) = rc.try_borrow() else {
+                        return;
+                    };
+                    app.dom.cp_send.clone()
+                };
+                let (req_load_token, req_comments_token) = {
+                    let Ok(app) = rc.try_borrow() else {
+                        return;
+                    };
+                    (app.load_token, app.comments_req_token)
+                };
+                spawn_local(async move {
+                    match post_comment_api(&rc_inner, &text).await {
+                        Ok((comment, can_mod)) => {
+                            if let Ok(mut app) = rc_inner.try_borrow_mut() {
+                                if app.load_token != req_load_token
+                                    || app.comments_req_token != req_comments_token
+                                {
+                                    app.comments_sending = false;
+                                    let _ = send_btn.remove_attribute("disabled");
+                                    return;
+                                }
+                                app.comments_sending = false;
+                                if let Some(flag) = can_mod {
+                                    app.can_moderate = flag;
+                                }
+                                app.comments.chapter.push(comment);
+                                app.sort_chapter_comments();
+                                app.rerender_comments_preserve_scroll();
+                                app.refresh_comments_ui();
+                                clear.set_value("");
+                                let input_focused = app
+                                    .shadow
+                                    .active_element()
+                                    .map_or(false, |el| el.is_same_node(Some(&clear)));
+                                if input_focused {
+                                    let _ = clear.blur();
+                                    focus_host_without_scroll(&app.host);
+                                }
+                                let _ = send_btn.remove_attribute("disabled");
+                            }
+                        }
+                        Err(err) => {
+                            if let Ok(mut app) = rc_inner.try_borrow_mut() {
+                                if app.load_token != req_load_token
+                                    || app.comments_req_token != req_comments_token
+                                {
+                                    app.comments_sending = false;
+                                    let _ = send_btn.remove_attribute("disabled");
+                                    return;
+                                }
+                                app.comments_sending = false;
+                                app.show_toast(&format!("Не удалось отправить: {err}"));
+                                let _ = send_btn.remove_attribute("disabled");
+                            }
+                        }
+                    }
+                });
+            })
+        };
+        let submit_for_enter = submit_comment.clone();
+        let input_for_enter = input_for_form.clone();
+        listeners.push(&input_for_enter, "keydown", move |ev: KeyboardEvent| {
+            // Enter отправляет комментарий, Shift+Enter — новая строка.
+            // Вызываем отправку напрямую (без синтетического submit-события),
+            // иначе в части браузеров форма уходит в нативную перезагрузку.
+            if ev.key() == "Enter"
+                && !ev.shift_key()
+                && !ev.ctrl_key()
+                && !ev.alt_key()
+                && !ev.meta_key()
+                && !ev.is_composing()
+            {
+                ev.prevent_default();
+                submit_for_enter();
+            }
+        });
+        listeners.push(&compose, "submit", move |ev: web_sys::Event| {
+            ev.prevent_default();
+            submit_comment();
+        });
+    }
+    for btn in refs.nav_lefts {
+        let rc = rc.clone();
+        listeners.push(&btn, "click", move |_ev: web_sys::MouseEvent| {
+            rc.borrow_mut().step_visual(-1);
+        });
+    }
+    for btn in refs.nav_rights {
+        let rc = rc.clone();
+        listeners.push(&btn, "click", move |_ev: web_sys::MouseEvent| {
+            rc.borrow_mut().step_visual(1);
+        });
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(&refs.retry_btn, "click", move |_ev: web_sys::MouseEvent| {
+            let mut app = rc.borrow_mut();
+            app.reload();
+            drop(app);
+            start_manifest_load(&rc);
+        });
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(&refs.single_img, "load", move |_ev: web_sys::Event| {
+            rc.borrow_mut().on_single_image_loaded();
+        });
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(&refs.single_img, "error", move |_ev: web_sys::Event| {
+            rc.borrow_mut().on_single_image_error();
+        });
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(&refs.feed_scroll, "scroll", move |_ev: web_sys::Event| {
+            rc.borrow_mut().request_feed_scroll();
+        });
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(&refs.main, "scroll", move |_ev: web_sys::Event| {
+            rc.borrow_mut().on_main_scroll();
+        });
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(
+            &refs.single_viewport,
+            "scroll",
+            move |_ev: web_sys::Event| {
+                rc.borrow_mut().on_single_hscroll();
+            },
+        );
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(
+            &refs.single_viewport,
+            "wheel",
+            move |ev: web_sys::WheelEvent| {
+                rc.borrow_mut().on_single_flow_wheel(&ev);
+            },
+        );
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(
+            &refs.horiz_progress,
+            "pointerdown",
+            move |ev: PointerEvent| {
+                rc.borrow_mut().on_horiz_slider_down(&ev);
+            },
+        );
+    }
+    {
+        let rc = rc.clone();
+        let win_obj = dom::window();
+        let win: &EventTarget = win_obj.unchecked_ref();
+        listeners.push(win, "pointermove", move |ev: PointerEvent| {
+            rc.borrow_mut().on_horiz_slider_move(&ev);
+        });
+    }
+    {
+        let rc = rc.clone();
+        let win_obj = dom::window();
+        let win: &EventTarget = win_obj.unchecked_ref();
+        listeners.push(win, "pointerup", move |_ev: PointerEvent| {
+            rc.borrow_mut().on_horiz_slider_up();
+        });
+    }
+    {
+        let rc = rc.clone();
+        let win_obj = dom::window();
+        let win: &EventTarget = win_obj.unchecked_ref();
+        listeners.push(win, "pointercancel", move |_ev: PointerEvent| {
+            rc.borrow_mut().on_horiz_slider_up();
+        });
+    }
+    for (view, mode) in [
+        (&refs.single_view, Mode::Single),
+        (&refs.double_view, Mode::Double),
+    ] {
+        {
+            let rc = rc.clone();
+            listeners.push(view, "pointerdown", move |ev: PointerEvent| {
+                rc.borrow_mut().on_stage_pointer_down(&ev, mode);
+            });
+        }
+        {
+            let rc = rc.clone();
+            listeners.push(view, "pointerup", move |ev: PointerEvent| {
+                rc.borrow_mut().on_stage_pointer_up(&ev);
+            });
+        }
+        {
+            let rc = rc.clone();
+            listeners.push(view, "pointercancel", move |_ev: PointerEvent| {
+                rc.borrow_mut().ptr_start = None;
+            });
+        }
+    }
+    {
+        let rc = rc.clone();
+        let win_obj = dom::window();
+        let win: &EventTarget = win_obj.unchecked_ref();
+        listeners.push(win, "keydown", move |ev: KeyboardEvent| {
+            rc.borrow_mut().on_key_down(&ev);
+        });
+    }
+    {
+        let rc = rc.clone();
+        let win_obj = dom::window();
+        let win: &EventTarget = win_obj.unchecked_ref();
+        listeners.push(win, "resize", move |_ev: web_sys::Event| {
+            rc.borrow_mut().on_resize();
+        });
+    }
+    listeners
+}
+
+struct EventRefs {
+    settings_toggle: HtmlElement,
+    comments_toggle: HtmlElement,
+    cp_close: HtmlElement,
+    cp_pending: HtmlElement,
+    cp_compose: HtmlElement,
+    cp_input: web_sys::HtmlTextAreaElement,
+    nav_lefts: Vec<HtmlElement>,
+    nav_rights: Vec<HtmlElement>,
+    retry_btn: HtmlElement,
+    feed_scroll: HtmlElement,
+    main: HtmlElement,
+    single_img: HtmlImageElement,
+    single_view: HtmlElement,
+    single_viewport: HtmlElement,
+    horiz_progress: HtmlElement,
+    double_view: HtmlElement,
+    top: HtmlElement,
+    chrome_hotspot: HtmlElement,
+    chapters_toggle: HtmlElement,
+    chapters_close: HtmlElement,
+    chapters_scrim: HtmlElement,
+    shadow: ShadowRoot,
+}
+
+fn start_manifest_load(rc: &Rc<RefCell<ReaderApp>>) {
+    let (source, token) = {
+        let mut app = rc.borrow_mut();
+        app.load_token = app.load_token.wrapping_add(1);
+        let source = if app.manifest_url.is_empty() {
+            app.inline_manifest.clone().map(ManifestSource::Inline)
+        } else {
+            Some(ManifestSource::Url(app.manifest_url.clone()))
+        };
+        (source, app.load_token)
+    };
+    let Some(source) = source else {
+        rc.borrow_mut().apply_load_error(
+            "Не указан источник данных главы: атрибут manifest, параметр ?manifest= \
+             или set_manifest_data(el, obj)."
+                .to_string(),
+        );
+        return;
+    };
+    let rc_inner = rc.clone();
+    spawn_local(async move {
+        let loaded: Result<(Manifest, String), String> = match &source {
+            ManifestSource::Url(url) => fetch_text(url).await.and_then(|text| {
+                serde_json::from_str::<Manifest>(&text)
+                    .map(|manifest| (manifest, url.clone()))
+                    .map_err(|e| format!("Ошибка JSON: {e}"))
+            }),
+            ManifestSource::Inline(manifest) => Ok((manifest.clone(), document_base_href())),
+        };
+        match loaded {
+            Ok((mut manifest, base_url)) => {
+                if rc_inner.borrow().load_token != token {
+                    return;
+                }
+                for page in &mut manifest.pages {
+                    page.url = absolutize(&base_url, &page.url);
+                }
+                let chapters_url = manifest
+                    .chapters_url
+                    .take()
+                    .filter(|u| !u.trim().is_empty())
+                    .map(|u| absolutize(&base_url, &u));
+                let comments_url = manifest
+                    .comments_url
+                    .take()
+                    .filter(|u| !u.trim().is_empty())
+                    .map(|u| absolutize(&base_url, &u))
+                    .filter(|u| safe_url_strict(u).is_some());
+                let manifest_comments_api = manifest
+                    .comments_api
+                    .take()
+                    .filter(|u| !u.trim().is_empty())
+                    .map(|u| absolutize(&base_url, &u))
+                    .filter(|u| safe_url_strict(u).is_some());
+                let comments_api = rc_inner
+                    .borrow()
+                    .host_comments_api
+                    .clone()
+                    .map(|u| manifest_to_absolute(&u))
+                    .or(manifest_comments_api);
+                let has_comments = {
+                    let mut app = rc_inner.borrow_mut();
+                    if app.load_token != token {
+                        return;
+                    }
+                    if !app.comments_enabled {
+                        app.comments_open = false;
+                    }
+                    app.apply_manifest(
+                        manifest,
+                        comments_url.clone(),
+                        comments_api.clone(),
+                        chapters_url.clone(),
+                    ) && app.comments_enabled
+                };
+                if let Some(chapters_url) = chapters_url {
+                    let result = fetch_text(&chapters_url).await.and_then(|text| {
+                        serde_json::from_str::<ChaptersIndex>(&text)
+                            .map_err(|e| format!("Ошибка JSON списка глав: {e}"))
+                    });
+                    let mut app = rc_inner.borrow_mut();
+                    if app.load_token != token {
+                        return;
+                    }
+                    app.apply_chapters(result, &chapters_url);
+                }
+                if has_comments {
+                    if let Some(api) = comments_api {
+                        if rc_inner.borrow().load_token != token {
+                            return;
+                        }
+                        spawn_comments_load(&rc_inner, api);
+                    } else if let Some(comments_url) = comments_url {
+                        let req_token = {
+                            let mut app = rc_inner.borrow_mut();
+                            if app.load_token != token {
+                                return;
+                            }
+                            app.comments_req_token = app.comments_req_token.wrapping_add(1);
+                            app.comments_loading = true;
+                            app.comments_error = None;
+                            app.refresh_comments_ui();
+                            app.comments_req_token
+                        };
+                        let result = fetch_text(&comments_url).await.and_then(|text| {
+                            serde_json::from_str::<CommentsData>(&text)
+                                .map_err(|e| format!("Ошибка JSON комментариев: {e}"))
+                        });
+                        if let Ok(mut app) = rc_inner.try_borrow_mut() {
+                            if app.load_token != token || app.comments_req_token != req_token {
+                                return;
+                            }
+                            app.apply_comments(result);
+                        }
+                    } else {
+                        let mut app = rc_inner.borrow_mut();
+                        if app.load_token != token {
+                            return;
+                        }
+                        app.apply_no_comments();
+                    }
+                } else {
+                    let mut app = rc_inner.borrow_mut();
+                    if app.load_token != token {
+                        return;
+                    }
+                    app.apply_no_comments();
+                }
+            }
+            Err(err) => {
+                let mut app = rc_inner.borrow_mut();
+                if app.load_token == token {
+                    app.apply_load_error(err);
+                }
+            }
+        }
+    });
+}
+
+/// JS API: найти приложение по элементу и передать ему манифест объектом.
+pub fn set_manifest_data_for_element(
+    element: &web_sys::Element,
+    data: JsValue,
+) -> Result<(), JsValue> {
+    let lookup = JsValue::from(element);
+    let rc = APPS
+        .with(|registry| {
+            registry
+                .borrow()
+                .iter()
+                .find(|(key, _)| *key == lookup)
+                .and_then(|(_, weak)| weak.upgrade())
+        })
+        .ok_or_else(|| {
+            JsValue::from_str(
+                "manga-reader: элемент не найден — дождитесь инициализации WASM и убедитесь, \
+             что это тот же <manga-reader>, который сейчас в DOM",
+            )
+        })?;
+    let manifest: Manifest = serde_wasm_bindgen::from_value(data).map_err(|err| {
+        JsValue::from_str(&format!(
+            "manga-reader: не удалось разобрать манифест: {err}"
+        ))
+    })?;
+    let mut app = rc.try_borrow_mut().map_err(|_| {
+        JsValue::from_str(
+            "manga-reader: приложение занято — не вызывайте set_manifest_data синхронно \
+             из обработчика mrv-события, оберните в queueMicrotask/setTimeout(0)",
+        )
+    })?;
+    app.use_inline_manifest(manifest);
+    Ok(())
+}
+
+async fn fetch_text(url: &str) -> Result<String, String> {
+    let window = dom::window();
+    let response_value = JsFuture::from(window.fetch_with_str(url))
+        .await
+        .map_err(js_error_string)?;
+    let response: Response = response_value
+        .dyn_into()
+        .map_err(|_| "Некорректный ответ сервера".to_string())?;
+    if !response.ok() {
+        return Err(format!(
+            "Сервер вернул HTTP {}. Проверьте путь к манифесту: {}",
+            response.status(),
+            url
+        ));
+    }
+    let text_value = JsFuture::from(response.text().map_err(js_error_string)?)
+        .await
+        .map_err(js_error_string)?;
+    Ok(text_value.as_string().unwrap_or_default())
+}
+
+fn js_error_string(value: JsValue) -> String {
+    if let Some(text) = value.as_string() {
+        return text;
+    }
+    if let Ok(message) = js_sys::Reflect::get(&value, &JsValue::from_str("message")) {
+        if let Some(text) = message.as_string() {
+            return text;
+        }
+    }
+    format!("{:?}", value)
+}
+
+/// Пустой/пробельный атрибут — это None.
+fn normalize_opt_attr(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+/// Запустить загрузку комментариев через API с инвалидацией устаревших
+/// запросов через `comments_req_token` (смена токена/главы).
+fn spawn_comments_load(rc: &Rc<RefCell<ReaderApp>>, api: String) {
+    let (req_token, load_token, comments_token) = {
+        let Ok(mut app) = rc.try_borrow_mut() else {
+            return;
+        };
+        app.comments_req_token = app.comments_req_token.wrapping_add(1);
+        app.comments_loading = true;
+        app.comments_error = None;
+        app.comments_sending = false;
+        app.comments_liking.clear();
+        app.can_moderate = false;
+        app.open_comment_menu = None;
+        app.confirm_comment_action = None;
+        let _ = app.dom.cp_send.remove_attribute("disabled");
+        app.refresh_comments_ui();
+        (
+            app.comments_req_token,
+            app.load_token,
+            app.comments_token.clone(),
+        )
+    };
+    let rc_inner = rc.clone();
+    spawn_local(async move {
+        let result = load_comments_api(&rc_inner, &api, comments_token).await;
+        if let Ok(mut app) = rc_inner.try_borrow_mut() {
+            if app.load_token != load_token || app.comments_req_token != req_token {
+                return;
+            }
+            match result {
+                Ok((data, can_moderate)) => {
+                    app.can_moderate = can_moderate;
+                    app.apply_comments(Ok(data));
+                }
+                Err(err) => {
+                    app.can_moderate = false;
+                    app.apply_comments(Err(err));
+                }
+            }
+        }
+    });
+}

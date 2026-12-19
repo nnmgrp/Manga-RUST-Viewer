@@ -1,0 +1,14 @@
+{
+  "id": "manhwa-demo-2",
+  "series": "Шёпот крыш",
+  "title": "Утро после дождя",
+  "chapterLabel": "Эпизод 2",
+  "readingDirection": "ltr",
+  "defaultMode": "feed",
+  "coverAlone": false,
+  "chaptersUrl": "../chapters.json",
+  "pages": [
+    { "url": "../pages/04.svg", "width": 900, "height": 2400, "title": "Мокрый асфальт" },
+    { "url": "../pages/02.svg", "width": 900, "height": 2500, "title": "Лестница" }
+  ]
+}

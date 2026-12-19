@@ -1,0 +1,19 @@
+{
+  "finished": false,
+  "forumUrl": "/demo/forum.html?series={series}&chapter={chapter}",
+  "forumEnabled": true,
+  "chapters": [
+    {
+      "label": "Глава 1",
+      "title": "Ночной трамвай",
+      "url": "manifest.json",
+      "cover": "pages/01-cover.svg"
+    },
+    {
+      "label": "Глава 2",
+      "title": "После полуночи",
+      "url": "chapter-2/manifest.json",
+      "cover": "chapter-2/pages/01.svg"
+    }
+  ]
+}

@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1350" viewBox="0 0 900 1350">
+  <defs>
+    <pattern id="dots" width="12" height="12" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.6" fill="#181818" opacity="0.22"/></pattern>
+    <linearGradient id="mist" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a3946"/>
+      <stop offset="1" stop-color="#7a8a94"/>
+    </linearGradient>
+  </defs>
+  <rect width="900" height="1350" fill="#f1ebdf"/>
+
+  <g transform="translate(46 44)">
+    <rect width="808" height="742" fill="url(#mist)" stroke="#161616" stroke-width="5"/>
+    <rect width="808" height="742" fill="url(#dots)" opacity="0.4"/>
+    <g fill="#1a252f">
+      <rect x="42" y="164" width="724" height="430"/>
+      <path d="M22 164 L 404 44 L 786 164 Z"/>
+      <rect x="344" y="86" width="120" height="94"/>
+    </g>
+    <g fill="#263744" stroke="#0d141b" stroke-width="4">
+      <rect x="90" y="220" width="584" height="374" rx="6"/>
+      <path d="M90 220 L 404 382 L 670 220 Z" fill="#304554"/>
+    </g>
+    <g fill="#d7a34b">
+      <rect x="322" y="404" width="164" height="164" rx="4"/>
+    </g>
+    <g stroke="#1a252f" stroke-width="8">
+      <line x1="404" y1="404" x2="404" y2="568"/>
+      <line x1="322" y1="486" x2="486" y2="486"/>
+    </g>
+    <g fill="#0d141b">
+      <rect x="112" y="452" width="100" height="142"/>
+      <rect x="600" y="452" width="100" height="142"/>
+    </g>
+    <g fill="#e9bd6c">
+      <rect x="126" y="468" width="32" height="46"/><rect x="172" y="468" width="24" height="46"/>
+      <rect x="618" y="468" width="30" height="46"/><rect x="656" y="472" width="28" height="42"/>
+    </g>
+    <g fill="#111a21">
+      <rect x="0" y="594" width="808" height="148"/>
+    </g>
+    <g fill="#7f929e" opacity="0.55">
+      <ellipse cx="170" cy="648" rx="120" ry="18"/>
+      <ellipse cx="610" cy="700" rx="150" ry="22"/>
+      <ellipse cx="430" cy="738" rx="240" ry="16"/>
+    </g>
+    <text x="404" y="118" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="36" font-weight="800" fill="#e9e3d7">ДЕПО № 1</text>
+    <text x="30" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="18" fill="#d3e0e8" letter-spacing="2">03:58 · ВОРОТА ОТКРЫТЫ</text>
+  </g>
+
+  <g transform="translate(46 816)">
+    <rect width="388" height="466" fill="#161e25" stroke="#161616" stroke-width="5"/>
+    <g transform="translate(194 150)">
+      <circle r="118" fill="none" stroke="#e9e2d4" stroke-width="12"/>
+      <g stroke="#e9e2d4" stroke-width="8" stroke-linecap="round">
+        <line x1="0" y1="-138" x2="0" y2="-118"/><line x1="138" y1="0" x2="118" y2="0"/>
+        <line x1="0" y1="138" x2="0" y2="118"/><line x1="-138" y1="0" x2="-118" y2="0"/>
+        <line x1="98" y1="-98" x2="84" y2="-84"/><line x1="98" y1="98" x2="84" y2="84"/>
+        <line x1="-98" y1="-98" x2="-84" y2="-84"/><line x1="-98" y1="98" x2="-84" y2="84"/>
+      </g>
+      <line x1="0" y1="0" x2="58" y2="-44" stroke="#e9e2d4" stroke-width="11" stroke-linecap="round"/>
+      <line x1="0" y1="0" x2="-26" y2="70" stroke="#e9e2d4" stroke-width="8" stroke-linecap="round"/>
+      <circle r="12" fill="#c94b32"/>
+    </g>
+    <text x="194" y="338" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="44" font-weight="800" fill="#f1ebdf">03:59</text>
+    <text x="194" y="386" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="22" fill="#9fb3c4">осталась одна минута</text>
+  </g>
+
+  <g transform="translate(466 816)">
+    <rect width="388" height="466" fill="#f1ebdf" stroke="#161616" stroke-width="5"/>
+    <rect width="388" height="466" fill="url(#dots)" opacity="0.25"/>
+    <g fill="#f1ebdf" stroke="#161616" stroke-width="5">
+      <path d="M40 154 C 86 94, 302 94, 348 156 C 300 226, 90 224, 40 154 Z"/>
+    </g>
+    <text x="194" y="150" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="26" font-weight="700" fill="#161616">Ты опоздал на семь лет.</text>
+    <text x="194" y="184" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="26" font-weight="700" fill="#161616">Но трамвай тебя дождался.</text>
+    <g transform="translate(116 270)">
+      <rect x="0" y="0" width="156" height="96" rx="10" fill="#c94b32"/>
+      <text x="78" y="44" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="#fff" letter-spacing="2">МАРШРУТ 7</text>
+      <text x="78" y="76" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="800" fill="#fff">23:40</text>
+    </g>
+    <text x="194" y="424" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="21" fill="#6d6559" letter-spacing="2">ПОСАДКА ЗАКРЫТА</text>
+  </g>
+  <text x="854" y="1322" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="22" fill="#7d776c">06 / 08</text>
+</svg>

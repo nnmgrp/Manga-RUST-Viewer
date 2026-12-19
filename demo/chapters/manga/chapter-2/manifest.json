@@ -1,0 +1,16 @@
+{
+  "id": "manga-demo-2",
+  "series": "Тихий город",
+  "title": "После полуночи",
+  "chapterLabel": "Глава 2",
+  "readingDirection": "rtl",
+  "defaultMode": "single",
+  "coverAlone": true,
+  "commentsUrl": "comments.json",
+  "chaptersUrl": "../chapters.json",
+  "pages": [
+    { "url": "pages/01.svg", "width": 900, "height": 1350, "title": "Посадка" },
+    { "url": "pages/02-wide.svg", "width": 1800, "height": 1200, "title": "Мост" },
+    { "url": "pages/03.svg", "width": 900, "height": 1350, "title": "Рассвет" }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "id": "manga-demo-1",
+  "series": "Тихий город",
+  "title": "Ночной трамвай",
+  "chapterLabel": "Глава 1",
+  "readingDirection": "rtl",
+  "defaultMode": "single",
+  "coverAlone": true,
+  "commentsUrl": "comments.json",
+  "chaptersUrl": "chapters.json",
+  "pages": [
+    { "url": "pages/01-cover.svg", "width": 900, "height": 1350, "title": "Обложка" },
+    { "url": "pages/02.svg", "width": 900, "height": 1350, "title": "Остановка" },
+    { "url": "pages/03.svg", "width": 900, "height": 1350, "title": "Вагоновожатый" },
+    { "url": "pages/04-wide.svg", "width": 1800, "height": 1200, "title": "Перекрёсток" },
+    { "url": "pages/05.svg", "width": 900, "height": 1350, "title": "Последний рейс" },
+    { "url": "pages/06.svg", "width": 900, "height": 1350, "title": "Депо" },
+    { "url": "pages/07.svg", "width": 900, "height": 1350, "title": "Рассвет" },
+    { "url": "pages/08-end.svg", "width": 900, "height": 1350, "title": "Конец главы" }
+  ]
+}

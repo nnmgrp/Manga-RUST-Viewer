@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1350" viewBox="0 0 900 1350">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#131b26"/>
+      <stop offset="0.55" stop-color="#223142"/>
+      <stop offset="1" stop-color="#0d141d"/>
+    </linearGradient>
+    <linearGradient id="tram" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#e7b04b"/>
+      <stop offset="1" stop-color="#c8862e"/>
+    </linearGradient>
+    <pattern id="halftone" width="14" height="14" patternUnits="userSpaceOnUse">
+      <circle cx="3" cy="3" r="2.2" fill="#f4efe3" opacity="0.16"/>
+    </pattern>
+    <pattern id="rain" width="26" height="60" patternUnits="userSpaceOnUse">
+      <line x1="8" y1="0" x2="-8" y2="42" stroke="#dbe7f2" stroke-width="1.4" opacity="0.18"/>
+      <line x1="24" y1="18" x2="8" y2="60" stroke="#dbe7f2" stroke-width="1" opacity="0.12"/>
+    </pattern>
+  </defs>
+
+  <rect width="900" height="1350" fill="url(#bg)"/>
+  <rect width="900" height="1350" fill="url(#rain)"/>
+  <circle cx="655" cy="300" r="188" fill="#c94b32"/>
+  <circle cx="655" cy="300" r="188" fill="url(#halftone)"/>
+
+  <g fill="#0b1118" opacity="0.95">
+    <rect x="0" y="680" width="120" height="380"/>
+    <rect x="125" y="600" width="150" height="460"/>
+    <rect x="282" y="720" width="95" height="340"/>
+    <rect x="610" y="650" width="130" height="410"/>
+    <rect x="746" y="560" width="154" height="500"/>
+    <rect x="392" y="760" width="205" height="300"/>
+  </g>
+  <g fill="#f1b85a">
+    <rect x="152" y="640" width="22" height="30"/>
+    <rect x="196" y="640" width="22" height="30"/>
+    <rect x="152" y="706" width="22" height="30"/>
+    <rect x="224" y="706" width="22" height="30"/>
+    <rect x="790" y="612" width="26" height="34"/>
+    <rect x="840" y="612" width="26" height="34"/>
+    <rect x="790" y="686" width="26" height="34"/>
+    <rect x="648" y="700" width="20" height="28"/>
+    <rect x="680" y="760" width="20" height="28"/>
+    <rect x="450" y="800" width="24" height="30"/>
+    <rect x="510" y="800" width="24" height="30"/>
+  </g>
+
+  <g stroke="#91a4b7" stroke-width="2.5" fill="none" opacity="0.7">
+    <path d="M0 470 C 220 430, 590 500, 900 430"/>
+    <path d="M0 510 C 250 470, 620 540, 900 472"/>
+    <path d="M80 0 L 80 1060 M 820 0 L 820 1060"/>
+  </g>
+
+  <g transform="translate(270 660)">
+    <rect x="0" y="40" width="360" height="220" rx="26" fill="url(#tram)"/>
+    <rect x="28" y="68" width="304" height="92" rx="10" fill="#15212d"/>
+    <g fill="#f6d58a">
+      <rect x="46" y="82" width="58" height="64" rx="4"/>
+      <rect x="120" y="82" width="58" height="64" rx="4"/>
+      <rect x="194" y="82" width="58" height="64" rx="4"/>
+      <rect x="268" y="82" width="46" height="64" rx="4"/>
+    </g>
+    <rect x="0" y="200" width="360" height="38" fill="#9c6220"/>
+    <circle cx="80" cy="272" r="28" fill="#0b1118"/>
+    <circle cx="280" cy="272" r="28" fill="#0b1118"/>
+    <circle cx="80" cy="272" r="10" fill="#91a4b7"/>
+    <circle cx="280" cy="272" r="10" fill="#91a4b7"/>
+    <rect x="170" y="10" width="20" height="34" fill="#15212d"/>
+    <circle cx="180" cy="8" r="12" fill="#ffe4a3"/>
+    <line x1="180" y1="8" x2="180" y2="-160" stroke="#91a4b7" stroke-width="4"/>
+  </g>
+  <line x1="0" y1="1046" x2="900" y2="1046" stroke="#33465a" stroke-width="6"/>
+  <line x1="0" y1="1062" x2="900" y2="1062" stroke="#1d2c3b" stroke-width="4"/>
+
+  <rect x="56" y="62" width="788" height="1226" fill="none" stroke="#f4efe3" stroke-opacity="0.28" stroke-width="2"/>
+  <text x="86" y="142" font-family="Segoe UI, Arial, sans-serif" font-size="26" letter-spacing="8" fill="#9fb3c8">ТИХИЙ ГОРОД</text>
+  <text x="82" y="274" font-family="Segoe UI, Arial, sans-serif" font-size="116" font-weight="800" fill="#f4efe3">НОЧНОЙ</text>
+  <text x="82" y="382" font-family="Segoe UI, Arial, sans-serif" font-size="116" font-weight="800" fill="#f4efe3">ТРАМВАЙ</text>
+  <rect x="84" y="414" width="180" height="8" fill="#c94b32"/>
+  <text x="84" y="466" font-family="Segoe UI, Arial, sans-serif" font-size="30" fill="#d7e0e9">Глава 1 · последний рейс</text>
+
+  <g transform="translate(72 1144)">
+    <rect width="300" height="112" rx="14" fill="#f4efe3"/>
+    <text x="24" y="38" font-family="Segoe UI, Arial, sans-serif" font-size="17" letter-spacing="3" fill="#6b5c4a">БИЛЕТ · МАРШРУТ №7</text>
+    <text x="24" y="74" font-family="Segoe UI, Arial, sans-serif" font-size="29" font-weight="700" fill="#1a1a1a">23:40 · ДЕПО</text>
+    <line x1="228" y1="20" x2="228" y2="92" stroke="#c9bfae" stroke-width="2" stroke-dasharray="6 6"/>
+  </g>
+  <text x="820" y="1252" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="24" fill="#9fb3c8">01 / 08</text>
+</svg>

@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="2500" viewBox="0 0 900 2500">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1a2a38"/>
+      <stop offset="0.5" stop-color="#2c4659"/>
+      <stop offset="1" stop-color="#14202b"/>
+    </linearGradient>
+    <linearGradient id="stair" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6f8796"/>
+      <stop offset="1" stop-color="#2c3c49"/>
+    </linearGradient>
+    <pattern id="rain" width="30" height="80" patternUnits="userSpaceOnUse">
+      <line x1="10" y1="0" x2="-10" y2="54" stroke="#dfeaf2" stroke-width="1.7" opacity="0.18"/>
+    </pattern>
+    <pattern id="dots" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="2" fill="#f1ebdf" opacity="0.11"/></pattern>
+  </defs>
+  <rect width="900" height="2500" fill="url(#bg)"/>
+  <rect width="900" height="2500" fill="url(#rain)"/>
+
+  <g transform="translate(70 100)">
+    <text font-family="Segoe UI, Arial, sans-serif" font-size="22" letter-spacing="5" fill="#9fb7c8">ЛЕСТНИЦА НА КРЫШУ</text>
+    <text y="78" font-family="Segoe UI, Arial, sans-serif" font-size="66" font-weight="800" fill="#eef1f3">Ещё один пролёт</text>
+    <text y="154" font-family="Segoe UI, Arial, sans-serif" font-size="34" fill="#d4e0e8">и можно смотреть на город сверху.</text>
+  </g>
+
+  <g transform="translate(0 320)">
+    <rect x="48" y="0" width="804" height="1060" fill="#1c2c3a" stroke="#0c141c" stroke-width="6"/>
+    <rect x="48" y="0" width="804" height="1060" fill="url(#dots)"/>
+    <g stroke="#a8c0cf" stroke-width="4" fill="none" opacity="0.55">
+      <path d="M120 820 L 690 190"/>
+      <path d="M120 760 L 690 130"/>
+    </g>
+    <g fill="url(#stair)" stroke="#0d161e" stroke-width="5">
+      <polygon points="100,900 250,900 230,790 120,790"/>
+      <polygon points="160,790 310,790 290,680 180,680"/>
+      <polygon points="220,680 370,680 350,570 240,570"/>
+      <polygon points="280,570 430,570 410,460 300,460"/>
+      <polygon points="340,460 490,460 470,350 360,350"/>
+      <polygon points="400,350 550,350 530,240 420,240"/>
+    </g>
+    <g fill="#e9b95c">
+      <circle cx="180" cy="170" r="34" opacity="0.95"/>
+      <rect x="650" y="90" width="70" height="980" fill="#f0c36d" opacity="0.18"/>
+    </g>
+    <g transform="translate(548 560)">
+      <circle cx="42" cy="42" r="40" fill="#dab58e"/>
+      <path d="M2 36 C 8 -2, 76 -2, 82 36 C 60 20, 24 20, 2 36 Z" fill="#17222c"/>
+      <rect x="16" y="86" width="52" height="168" rx="20" fill="#314454"/>
+      <rect x="12" y="150" width="60" height="70" rx="12" fill="#c94b32"/>
+      <rect x="30" y="250" width="24" height="90" fill="#1a2631"/>
+    </g>
+    <g fill="#f1ebdf" stroke="#101820" stroke-width="5">
+      <path d="M472 236 C 520 186, 742 190, 780 246 C 730 310, 520 304, 472 236 Z"/>
+    </g>
+    <text x="628" y="262" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="700" fill="#141414">Кто-нибудь там есть?</text>
+  </g>
+
+  <g transform="translate(70 1450)">
+    <rect width="760" height="860" rx="18" fill="#101b25" opacity="0.72"/>
+    <text x="40" y="72" font-family="Segoe UI, Arial, sans-serif" font-size="20" letter-spacing="3" fill="#9fb7c8">ВТОРОЙ ПРОЛЁТ</text>
+    <text x="40" y="150" font-family="Segoe UI, Arial, sans-serif" font-size="40" fill="#eef1f3">Шаги за спиной</text>
+    <text x="40" y="204" font-family="Segoe UI, Arial, sans-serif" font-size="40" fill="#eef1f3">слышны всё отчётливее.</text>
+    <g transform="translate(300 310)">
+      <ellipse cx="80" cy="90" rx="54" ry="62" fill="#0a1118"/>
+      <path d="M20 240 C 34 150, 126 150, 140 240 Z" fill="#0a1118"/>
+      <circle cx="60" cy="88" r="7" fill="#c94b32"/><circle cx="98" cy="88" r="7" fill="#c94b32"/>
+    </g>
+    <g stroke="#8fa9bb" stroke-width="3" fill="none" opacity="0.4">
+      <circle cx="560" cy="420" r="120"/><circle cx="560" cy="420" r="160"/>
+      <circle cx="560" cy="420" r="200"/>
+    </g>
+    <text x="40" y="760" font-family="Segoe UI, Arial, sans-serif" font-size="26" fill="#d7a34b">Дождь усиливается…</text>
+    <text x="720" y="820" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="22" fill="#9fb7c8">02 / 04</text>
+  </g>
+  <rect x="0" y="2460" width="900" height="40" fill="#0f1822"/>
+</svg>

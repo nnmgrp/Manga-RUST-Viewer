@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="2400" viewBox="0 0 900 2400">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#142330"/>
+      <stop offset="0.52" stop-color="#2a4659"/>
+      <stop offset="1" stop-color="#1b2c3b"/>
+    </linearGradient>
+    <radialGradient id="lamp" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffe4a2" stop-opacity="0.95"/>
+      <stop offset="0.35" stop-color="#f0be62" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#f0be62" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dots" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="2" fill="#f1ebdf" opacity="0.1"/></pattern>
+  </defs>
+  <rect width="900" height="2400" fill="url(#bg)"/>
+  <rect width="900" height="2400" fill="url(#dots)"/>
+
+  <g transform="translate(450 420)">
+    <circle r="470" fill="url(#lamp)"/>
+    <rect x="-9" y="-460" width="18" height="880" fill="#0c141c"/>
+    <rect x="-84" y="-500" width="168" height="46" rx="18" fill="#101a23"/>
+    <ellipse cx="0" cy="-462" rx="54" ry="20" fill="#ffe8b2"/>
+  </g>
+
+  <g transform="translate(0 1040)">
+    <path d="M0 400 L 180 150 L 360 330 L 560 90 L 760 310 L 900 170 L 900 760 L 0 760 Z" fill="#101b25"/>
+    <g fill="#f1c36b" opacity="0.85">
+      <rect x="206" y="260" width="26" height="36"/><rect x="252" y="260" width="26" height="36"/>
+      <rect x="598" y="224" width="28" height="38"/><rect x="650" y="224" width="28" height="38"/>
+      <rect x="806" y="260" width="28" height="36"/>
+    </g>
+    <g stroke="#7f9cb0" stroke-width="3" fill="none" opacity="0.45">
+      <path d="M40 620 C 220 560, 430 650, 640 590"/>
+      <path d="M120 690 C 300 630, 560 710, 820 650"/>
+    </g>
+  </g>
+
+  <g transform="translate(56 180)">
+    <text font-family="Segoe UI, Arial, sans-serif" font-size="22" letter-spacing="5" fill="#9fb7c8">ПОСЛЕ ГРОЗЫ</text>
+    <text y="78" font-family="Segoe UI, Arial, sans-serif" font-size="70" font-weight="800" fill="#f1f1ee">Один фонарь</text>
+    <text y="160" font-family="Segoe UI, Arial, sans-serif" font-size="70" font-weight="800" fill="#f1f1ee">на весь район</text>
+  </g>
+
+  <g transform="translate(72 1320)">
+    <rect width="756" height="470" rx="20" fill="#0e1822" opacity="0.78"/>
+    <text x="40" y="78" font-family="Segoe UI, Arial, sans-serif" font-size="40" fill="#eef1f3">В его свете стоял</text>
+    <text x="40" y="136" font-family="Segoe UI, Arial, sans-serif" font-size="40" fill="#eef1f3">мальчик с красным</text>
+    <text x="40" y="194" font-family="Segoe UI, Arial, sans-serif" font-size="40" fill="#eef1f3">шарфом.</text>
+    <g transform="translate(554 190)">
+      <circle cx="66" cy="68" r="54" fill="#d8b28b"/>
+      <path d="M12 62 C 20 2, 112 2, 120 62 C 92 36, 42 36, 12 62 Z" fill="#17222c"/>
+      <path d="M30 122 C 48 100, 96 100, 112 122 L 124 206 L 14 206 Z" fill="#31485a"/>
+      <path d="M32 128 C 50 146, 88 146, 106 128 L 112 176 C 84 196, 48 196, 22 176 Z" fill="#c94b32"/>
+      <circle cx="48" cy="68" r="5" fill="#17222c"/><circle cx="84" cy="68" r="5" fill="#17222c"/>
+    </g>
+  </g>
+
+  <g transform="translate(56 1960)">
+    <rect width="788" height="360" fill="#0b131b" stroke="#0f1a24" stroke-width="6"/>
+    <text x="394" y="150" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="44" font-weight="700" fill="#eef1f3">«Я ждал тебя», — сказал он.</text>
+    <text x="394" y="220" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="28" fill="#d7a34b">Конец эпизода 1</text>
+    <text x="752" y="320" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="22" fill="#9fb7c8">04 / 04</text>
+  </g>
+</svg>

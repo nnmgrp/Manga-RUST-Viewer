@@ -1,0 +1,19 @@
+{
+  "finished": true,
+  "forumUrl": "/demo/forum.html?series={series}&chapter={chapter}",
+  "forumEnabled": false,
+  "chapters": [
+    {
+      "label": "Эпизод 1",
+      "title": "Дождь над районом",
+      "url": "manifest.json",
+      "cover": "pages/01.svg"
+    },
+    {
+      "label": "Эпизод 2",
+      "title": "Утро после дождя",
+      "url": "chapter-2/manifest.json",
+      "cover": "pages/04.svg"
+    }
+  ]
+}

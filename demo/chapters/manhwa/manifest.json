@@ -1,0 +1,17 @@
+{
+  "id": "manhwa-demo-1",
+  "series": "Шёпот крыш",
+  "title": "Дождь над районом",
+  "chapterLabel": "Эпизод 1",
+  "readingDirection": "ltr",
+  "defaultMode": "feed",
+  "coverAlone": false,
+  "commentsUrl": "comments.json",
+  "chaptersUrl": "chapters.json",
+  "pages": [
+    { "url": "pages/01.svg", "width": 900, "height": 2300, "title": "Верх крыш" },
+    { "url": "pages/02.svg", "width": 900, "height": 2500, "title": "Лестница" },
+    { "url": "pages/03.svg", "width": 900, "height": 2300, "title": "Гроза" },
+    { "url": "pages/04.svg", "width": 900, "height": 2400, "title": "Фонарь" }
+  ]
+}

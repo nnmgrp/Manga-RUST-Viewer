@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Встройка с API комментариев — Manga Rust Viewer</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f4f3ef;
+      --panel: #ffffff;
+      --text: #191a1f;
+      --muted: #646875;
+      --border: rgba(20, 22, 32, .10);
+      --accent: #5b4ee6;
+      --code-bg: #171922;
+      --code-text: #e8eaf2;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 15px;
+      line-height: 1.55;
+    }
+    .wrap { width: min(1180px, calc(100% - 32px)); margin: 0 auto; padding: 20px 0 54px; }
+    .host-nav { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 4px 0 20px; }
+    .brand { display: inline-flex; align-items: center; gap: 9px; text-decoration: none; font-weight: 750; letter-spacing: -.01em; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent); }
+    .host-nav a.back { color: var(--muted); text-decoration: none; font-size: 13px; padding: 7px 11px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); }
+    h1 { margin: 6px 0 8px; font-size: clamp(27px, 4vw, 40px); letter-spacing: -.03em; line-height: 1.1; font-weight: 780; }
+    .article-head p { max-width: 780px; color: var(--muted); }
+    .frame { padding: 8px; border: 1px solid var(--border); border-radius: 24px; background: var(--panel); box-shadow: 0 22px 60px rgba(20, 22, 32, .12); overflow: hidden; }
+    manga-reader {
+      display: block;
+      width: 100%;
+      height: min(80vh, 860px);
+      min-height: 540px;
+      border-radius: 17px;
+      overflow: hidden;
+      background: #e8e8ee;
+    }
+    p.note { color: var(--muted); font-size: 13.5px; max-width: 780px; }
+    .role-switch { display: inline-flex; align-items: center; gap: 4px; margin-top: 16px; padding: 4px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); }
+    .role-switch .role-label { padding: 0 10px 0 12px; color: var(--muted); font-size: 13px; }
+    .role-switch input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+    .role-switch label { cursor: pointer; padding: 6px 14px; border-radius: 999px; color: var(--muted); font-size: 13px; font-weight: 650; user-select: none; transition: background-color .15s, color .15s; }
+    .role-switch label:hover { color: var(--text); }
+    .role-switch input:checked + label { background: var(--accent); color: #fff; }
+    .role-switch input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .role-status { margin-top: 10px; color: var(--muted); font-size: 13px; }
+    .role-status strong { color: var(--text); font-weight: 700; }
+    .role-status.mod strong { color: var(--accent); }
+    pre { margin: 14px 0 0; padding: 14px 16px; border-radius: 14px; background: var(--code-bg); color: var(--code-text); font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 12px; line-height: 1.55; overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <nav class="host-nav">
+      <a class="brand" href="/demo/"><span class="dot"></span>Сайт-владелец · демо API</a>
+      <a class="back" href="/demo/">← В демо-меню</a>
+    </nav>
+
+    <header class="article-head">
+      <div class="kicker">Пример встройки · commentsApi</div>
+      <h1>Виджет с собственной системой комментариев</h1>
+      <p>Читалка подключена к мок-API <code>/api/comments</code> (демо-сервер на Rust). Доступны: отправка, лайки, удаление своего комментария и модерация — закрепление, скрытие/восстановление, удаление чужих. Переключатель ниже меняет атрибуты <code>comments-token</code> и <code>comments-me</code>: «Ты» (<code>demo-token</code>) — обычный пользователь, «Модератор» (<code>demo-mod</code>, <code>canModerate: true</code>).</p>
+    </header>
+
+    <div class="role-switch" role="group" aria-label="Пользователь для проверки комментариев">
+      <span class="role-label">Пользователь:</span>
+      <input type="radio" name="demo-role" id="role-user" autocomplete="off" checked>
+      <label for="role-user">Ты</label>
+      <input type="radio" name="demo-role" id="role-mod" autocomplete="off">
+      <label for="role-mod">Модератор</label>
+    </div>
+    <div class="role-status" id="role-status" aria-live="polite"></div>
+
+    <div class="frame">
+      <manga-reader
+        id="reader"
+        manifest="/demo/chapters/manga/manifest.json"
+        mode="single"
+        fit="height"
+        theme="light"
+        comments="open"
+        comments-layout="auto"
+        comments-tab="chapter"
+        comments-api="/api/comments"
+        comments-token="demo-token"
+        comments-me="me-1"
+      ></manga-reader>
+    </div>
+
+    <h2 style="margin-top:34px">Код встройки</h2>
+    <p class="note">Вместо <code>commentsUrl</code> в манифесте можно передать атрибут <code>comments-api</code>. Токен и текущий пользователь — отдельные атрибуты; читалка не знает паролей.</p>
+    <pre>&lt;script type="module" src="/embed.js"&gt;&lt;/script&gt;
+
+&lt;manga-reader id="reader"
+  manifest="/api/chapters/42/manifest.json"
+  mode="single" fit="height" theme="auto"
+  comments="open"
+  comments-api="/api/comments"
+  comments-token="session-token-из-хоста"
+  comments-me="author-id-текущего-пользователя"&gt;&lt;/manga-reader&gt;</pre>
+
+    <h2 style="margin-top:34px">Демо-токены мок-сервера</h2>
+    <ul>
+      <li><code>demo-token</code> → автор «Ты» (id <code>me-1</code>) — можно удалять свои комментарии</li>
+      <li><code>demo-kirill</code> → автор «Кирилл» (id <code>k1</code>) — видно чужие лайки</li>
+      <li><code>demo-mod</code> → «Модератор» (id <code>mod-1</code>, <code>canModerate: true</code>) — закрепление, скрытие/восстановление, удаление чужих</li>
+      <li>без токена → «Гость»</li>
+    </ul>
+  </div>
+
+  <script type="module" src="/embed.js"></script>
+  <script>
+    (function () {
+      const reader = document.getElementById('reader');
+      if (!reader) return;
+      const user = document.getElementById('role-user');
+      const mod = document.getElementById('role-mod');
+      const status = document.getElementById('role-status');
+      function renderStatus(moderator) {
+        if (!status) return;
+        status.classList.toggle('mod', moderator);
+        if (moderator) {
+          status.innerHTML = '<strong>Сейчас: Модератор</strong> — <code>canModerate: true</code>: в меню «⋮» у любых комментариев доступны «Закрепить/Открепить», «Скрыть/Восстановить» и «Удалить».';
+        } else {
+          status.innerHTML = '<strong>Сейчас: Ты</strong> — обычный пользователь: можно писать, лайкать, жаловаться и удалять свои комментарии.';
+        }
+      }
+      function applyRole() {
+        if (mod.checked) {
+          reader.setAttribute('comments-token', 'demo-mod');
+          reader.setAttribute('comments-me', 'mod-1');
+        } else {
+          reader.setAttribute('comments-token', 'demo-token');
+          reader.setAttribute('comments-me', 'me-1');
+        }
+        renderStatus(mod.checked);
+      }
+      user.addEventListener('change', applyRole);
+      mod.addEventListener('change', applyRole);
+      window.addEventListener('pageshow', applyRole);
+      applyRole();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,754 @@
+use super::*;
+use crate::dom::{set_class, set_hidden, set_pressed, set_text};
+
+impl ReaderApp {
+    pub fn is_flow_layout(&self) -> bool {
+        self.mode != Mode::Double
+            && (self.comments_layout == CommentsLayout::Bottom
+                || (self.comments_layout == CommentsLayout::Auto && self.container_width() < 720))
+    }
+
+    pub fn update_flow_metrics(&self) {
+        if self.mode == Mode::Single || self.mode == Mode::Feed {
+            let height = self.dom.main.client_height().max(200);
+            let _ = self
+                .dom
+                .app
+                .style()
+                .set_property("--flow-stage-h", &format!("{height}px"));
+        }
+    }
+
+    pub fn refresh_shell_classes(&self) {
+        let mut cls = String::from("mr-app ");
+        cls.push_str(self.mode.css());
+        if self.comments_open && self.mode != Mode::Double {
+            cls.push_str(" comments-open");
+        }
+        cls.push(' ');
+        if self.is_flow_layout() {
+            cls.push_str("layout-flow");
+        } else {
+            cls.push_str(self.comments_layout.css());
+        }
+        cls.push_str(if self.direction == Direction::Rtl {
+            " dir-rtl"
+        } else {
+            " dir-ltr"
+        });
+        if self.mode == Mode::Double && self.chrome_hidden {
+            cls.push_str(" chrome-hidden");
+        }
+        if self.settings_open {
+            cls.push_str(" settings-open");
+        }
+        if self.end_screen {
+            cls.push_str(" end-open");
+        }
+        self.dom.app.set_class_name(&cls);
+        let _ = self.root.set_attribute("data-theme", self.theme.css());
+        if self.is_flow_layout() {
+            self.update_flow_metrics();
+        }
+        self.update_nav_shift();
+    }
+
+    pub fn refresh_controls(&mut self) {
+        for (mode, btn) in &self.dom.mode_btns {
+            set_pressed(btn, *mode == self.mode);
+        }
+        for (fit, btn) in &self.dom.fit_btns {
+            set_pressed(btn, *fit == self.fit);
+        }
+        for (theme, btn) in &self.dom.theme_opts {
+            set_pressed(btn, *theme == self.theme);
+        }
+        for (layout, btn) in &self.dom.layout_opts {
+            set_pressed(btn, *layout == self.comments_layout);
+        }
+        for (dir, btn) in &self.dom.dir_opts {
+            set_pressed(btn, *dir == self.direction);
+        }
+        if let Some(rec) = self.recommended_direction {
+            let mismatch = self.direction != rec;
+            set_hidden(&self.dom.dir_hint, false);
+            let hint = if mismatch {
+                format!(
+                    "Автор задумал: {} · выбрано {}",
+                    rec.label_long(),
+                    self.direction.label_short()
+                )
+            } else {
+                format!("Автор задумал: {}", rec.label_long())
+            };
+            set_text(&self.dom.dir_hint, &hint);
+            set_class(&self.dom.dir_hint, "mismatch", mismatch);
+        } else {
+            set_hidden(&self.dom.dir_hint, true);
+            set_text(&self.dom.dir_hint, "");
+            set_class(&self.dom.dir_hint, "mismatch", false);
+        }
+        let (left_label, right_label) = if self.direction == Direction::Rtl {
+            ("Следующая страница", "Предыдущая страница")
+        } else {
+            ("Предыдущая страница", "Следующая страница")
+        };
+        for btn in &self.dom.nav_lefts {
+            let _ = btn.set_attribute("aria-label", left_label);
+            let _ = btn.set_attribute("title", left_label);
+        }
+        for btn in &self.dom.nav_rights {
+            let _ = btn.set_attribute("aria-label", right_label);
+            let _ = btn.set_attribute("title", right_label);
+        }
+        set_hidden(&self.dom.settings_pop, !self.settings_open);
+        set_class(&self.dom.settings_wrap, "open", self.settings_open);
+        let _ = self.dom.settings_toggle.set_attribute(
+            "aria-expanded",
+            if self.settings_open { "true" } else { "false" },
+        );
+
+        let total = self.total_pages();
+        if total == 0 {
+            set_text(&self.dom.page_current, "–");
+            set_text(&self.dom.page_total, "–");
+            let _ = self.dom.progress_fill.style().set_property("width", "0%");
+        } else if self.mode == Mode::Double {
+            if let Some(spread) = self.spreads.get(self.spread_index) {
+                let start = spread.pages.first().copied().unwrap_or(0) + 1;
+                let end = spread.pages.last().copied().unwrap_or(0) + 1;
+                if start == end {
+                    set_text(&self.dom.page_current, &start.to_string());
+                } else {
+                    set_text(&self.dom.page_current, &format!("{start}–{end}"));
+                }
+                set_text(&self.dom.page_total, &total.to_string());
+                let pct = (end as f64 / total as f64 * 100.0).clamp(0.0, 100.0);
+                let _ = self
+                    .dom
+                    .progress_fill
+                    .style()
+                    .set_property("width", &format!("{pct:.2}%"));
+            }
+        } else {
+            let current = (self.current_page + 1).min(total);
+            set_text(&self.dom.page_current, &current.to_string());
+            set_text(&self.dom.page_total, &total.to_string());
+            let pct = (current as f64 / total as f64 * 100.0).clamp(0.0, 100.0);
+            let _ = self
+                .dom
+                .progress_fill
+                .style()
+                .set_property("width", &format!("{pct:.2}%"));
+        }
+
+        self.refresh_end_visibility();
+        self.refresh_chapters_ui();
+        self.refresh_comments_ui();
+        // Событие хосту о смене страницы — с дедупликацией внутри.
+        self.emit_page_change();
+    }
+
+    pub fn refresh_overlays(&self) {
+        set_hidden(&self.dom.loading_overlay, !self.loading);
+        let has_error = self.error.is_some();
+        set_hidden(&self.dom.error_overlay, !has_error);
+        if let Some(err) = &self.error {
+            set_text(&self.dom.error_text, err);
+        }
+        self.refresh_end_visibility();
+    }
+
+    pub fn apply_manifest(
+        &mut self,
+        manifest: Manifest,
+        comments_url: Option<String>,
+        comments_api: Option<String>,
+        chapters_url: Option<String>,
+    ) -> bool {
+        if manifest.pages.is_empty() {
+            self.apply_load_error("В манифесте нет страниц для отображения.".to_string());
+            return false;
+        }
+        let series = manifest.series.trim().to_string();
+        let title = manifest.title.trim().to_string();
+        let badge = manifest.chapter_label.trim().to_string();
+        let default_mode = manifest
+            .default_mode
+            .as_deref()
+            .and_then(Mode::parse)
+            .unwrap_or(Mode::Single);
+        let manifest_dir = manifest
+            .reading_direction
+            .as_deref()
+            .and_then(Direction::parse);
+        self.current_series_key = compute_series_key(&manifest, chapters_url.as_deref());
+        self.recommended_direction = manifest_dir;
+        self.double_dir_warned = false;
+        let saved_dir = self
+            .current_series_key
+            .as_deref()
+            .and_then(|key| self.series_directions.get(key).copied());
+        self.direction = saved_dir
+            .or(self.explicit_direction)
+            .or(manifest_dir)
+            .unwrap_or(Direction::Rtl);
+
+        let cover_alone = manifest.cover_alone.unwrap_or(true);
+        self.spreads = compute_spreads(&manifest.pages, cover_alone);
+        self.page_urls = manifest.pages.iter().map(|p| p.url.clone()).collect();
+        if self.current_page >= self.page_urls.len() {
+            self.current_page = 0;
+        }
+        self.comments_url = comments_url;
+        self.comments_api = comments_api;
+        self.comments_sending = false;
+        self.comments_liking.clear();
+        self.can_moderate = false;
+        self.open_comment_menu = None;
+        self.confirm_comment_action = None;
+        self.comments_loading = self.comments_api.is_some() || self.comments_url.is_some();
+        self.comments_loaded = false;
+        self.comments_error = None;
+        self.comments = CommentsData::default();
+        self.chapters_loading = chapters_url.is_some();
+        self.chapters_loaded = chapters_url.is_none();
+        self.chapters_error = None;
+        self.chapters_open = false;
+        self.chapters_finished = false;
+        self.forum_url_template = None;
+        self.forum_base_url = None;
+        self.forum_enabled = None;
+        self.hide_forum = None;
+        self.auth_config = None;
+        self.chapters.clear();
+        self.comments_thread_page = 0;
+        self.pending_page = None;
+        self.comments_scroll_mem.clear();
+        self.chapter_scroll = 0;
+        self.likes.clear();
+        self.spread_index = 0;
+        self.double_entry_page = 0;
+        self.end_screen = false;
+        self.chrome_hidden = false;
+        self.loading = false;
+        self.error = None;
+
+        if series.is_empty() {
+            set_hidden(&self.dom.series, true);
+            set_text(&self.dom.series, "");
+        } else {
+            set_hidden(&self.dom.series, false);
+            set_text(&self.dom.series, &series);
+        }
+        set_text(
+            &self.dom.chapter_title,
+            if title.is_empty() {
+                "Без названия"
+            } else {
+                &title
+            },
+        );
+        if badge.is_empty() {
+            set_hidden(&self.dom.chapter_badge, true);
+            set_text(&self.dom.chapter_badge, "");
+        } else {
+            set_hidden(&self.dom.chapter_badge, false);
+            set_text(&self.dom.chapter_badge, &badge);
+        }
+        if self.standalone {
+            let doc_title = match (series.is_empty(), title.is_empty()) {
+                (false, false) => format!("{title} — {series}"),
+                (false, true) => series.clone(),
+                (true, false) => title.clone(),
+                (true, true) => "Manga Rust Viewer".to_string(),
+            };
+            let _ = document().set_title(&doc_title);
+        }
+
+        self.manifest = Some(manifest);
+        self.build_feed_pages();
+        let mode = self.explicit_mode.unwrap_or(default_mode);
+        self.mode = Mode::Single;
+        self.switch_mode(mode, true);
+        self.refresh_overlays();
+        // Событие хосту: глава загружена (первое срабатывание = готовность).
+        self.emitted_page = None;
+        self.emit(
+            "mrv-chapter-change",
+            &js_object(&[
+                ("pages", JsValue::from(self.page_urls.len() as u32)),
+                ("series", JsValue::from_str(&series)),
+                ("title", JsValue::from_str(&title)),
+                ("chapterLabel", JsValue::from_str(&badge)),
+                ("manifest", JsValue::from_str(&self.manifest_url)),
+                ("inline", JsValue::from_bool(self.manifest_url.is_empty())),
+            ]),
+        );
+        self.comments_url.is_some() || self.comments_api.is_some()
+    }
+
+    pub fn render_single(&mut self) {
+        let total = self.total_pages();
+        if total == 0 {
+            return;
+        }
+        self.current_page = self.current_page.min(total - 1);
+        let url = self.page_urls[self.current_page].clone();
+        let title = self.page_title(self.current_page);
+        self.dom
+            .single_viewport
+            .set_class_name(&format!("single-viewport {}", self.fit.css()));
+        set_class(&self.dom.single_img, "loaded", false);
+        self.dom.single_img.set_alt(&title);
+        let _ = self.dom.single_img.set_attribute("title", &title);
+        let dims = self
+            .manifest
+            .as_ref()
+            .and_then(|manifest| manifest.pages.get(self.current_page))
+            .and_then(|page| match (page.width, page.height) {
+                (Some(width), Some(height)) if width > 0 && height > 0 => Some((width, height)),
+                _ => None,
+            });
+        let img_style = self.dom.single_img.style();
+        match self.fit {
+            Fit::Width => {
+                let _ = img_style.remove_property("width");
+                let _ = img_style.remove_property("height");
+            }
+            Fit::Original => {
+                if let Some((width, height)) = dims {
+                    let _ = img_style.set_property("width", &format!("{width}px"));
+                    let _ = img_style.set_property("height", &format!("{height}px"));
+                } else {
+                    let _ = img_style.remove_property("width");
+                    let _ = img_style.remove_property("height");
+                }
+            }
+            Fit::Height => {
+                let _ = img_style.remove_property("width");
+                let _ = img_style.remove_property("height");
+            }
+        }
+        if self.dom.single_img.src() != url {
+            self.dom.single_img.set_src(&url);
+        } else {
+            set_class(&self.dom.single_img, "loaded", true);
+        }
+        self.dom.single_viewport.set_scroll_top(0);
+        self.dom.single_viewport.set_scroll_left(0);
+        if self.fit == Fit::Original {
+            self.on_single_image_loaded();
+        }
+        self.preload_around();
+    }
+
+    pub fn on_single_image_loaded(&mut self) {
+        set_class(&self.dom.single_img, "loaded", true);
+        if self.fit == Fit::Original {
+            let viewport = &self.dom.single_viewport;
+            let max_left = viewport.scroll_width() - viewport.client_width();
+            viewport.set_scroll_left((max_left.max(0) as f64 / 2.0).round() as i32);
+            viewport.set_scroll_top(0);
+        } else if self.fit == Fit::Width {
+            self.dom.single_viewport.set_scroll_left(0);
+            self.dom.single_viewport.set_scroll_top(0);
+        }
+        self.update_horiz_slider();
+    }
+
+    pub fn on_single_image_error(&mut self) {
+        let page = self.current_page + 1;
+        self.show_toast(&format!("Не удалось загрузить страницу {page}"));
+    }
+
+    pub fn cancel_spread_animation(&mut self) {
+        self.spread_token = self.spread_token.wrapping_add(1);
+        self.spread_timer = None;
+        self.spread_busy = false;
+        self.pending_spread_steps = 0;
+    }
+
+    pub fn reset_spread_layers(&mut self) {
+        self.spread_listeners.clear();
+        self.cancel_spread_animation();
+        for layer in &self.dom.spread_layers {
+            layer.set_inner_html("");
+            layer.set_class_name("spread-layer");
+            set_hidden(layer, true);
+        }
+        self.spread_active = 0;
+    }
+
+    pub fn populate_spread_layer(
+        &mut self,
+        layer: &HtmlElement,
+        spread: &Spread,
+    ) -> Vec<HtmlImageElement> {
+        layer.set_inner_html("");
+        let spread_el = if spread.pages.len() >= 2 {
+            div("spread pair")
+        } else {
+            div("spread single")
+        };
+        let mut images = Vec::new();
+        for &page_index in &spread.pages {
+            if page_index >= self.page_urls.len() {
+                continue;
+            }
+            let url = self.page_urls[page_index].clone();
+            let title = self.page_title(page_index);
+            let page = div("spread-page");
+            let image = img("spread-img");
+            image.set_alt(&title);
+            let _ = image.set_attribute("title", &title);
+            let image_for_error = image.clone();
+            self.spread_listeners
+                .push(&image, "error", move |_ev: web_sys::Event| {
+                    let _ = image_for_error.class_list().add_1("errored");
+                });
+            let _ = page.append_child(&image);
+            let _ = spread_el.append_child(&page);
+            image.set_src(&url);
+            images.push(image);
+        }
+        let _ = layer.append_child(&spread_el);
+        images
+    }
+
+    pub fn render_spread(&mut self) {
+        let Some(spread) = self.spreads.get(self.spread_index).cloned() else {
+            return;
+        };
+        self.reset_spread_layers();
+        if let Some(&first) = spread.pages.first() {
+            self.current_page = first;
+        }
+        if let Some(layer) = self.dom.spread_layers.first().cloned() {
+            layer.set_class_name("spread-layer center");
+            set_hidden(&layer, false);
+            self.populate_spread_layer(&layer, &spread);
+        }
+        self.preload_around();
+    }
+
+    pub fn request_spread_step(&mut self, delta: i32) {
+        if self.spread_busy {
+            self.pending_spread_steps = (self.pending_spread_steps + delta).clamp(-4, 4);
+            return;
+        }
+        if self.spreads.is_empty() || self.dom.spread_layers.len() < 2 {
+            return;
+        }
+        let next = self.spread_index as i32 + delta;
+        if next < 0 {
+            return;
+        }
+        if next as usize >= self.spreads.len() {
+            if delta > 0 {
+                self.show_end_screen();
+            }
+            return;
+        }
+        let target = next as usize;
+        let Some(spread) = self.spreads.get(target).cloned() else {
+            return;
+        };
+        let active = self.spread_active.min(1);
+        let incoming = 1 - active;
+        let content_shift = if self.direction == Direction::Rtl {
+            delta.signum()
+        } else {
+            -delta.signum()
+        };
+        let start_side = if -content_shift > 0 { "right" } else { "left" };
+        let outgoing_layer = self.dom.spread_layers[active].clone();
+        let incoming_layer = self.dom.spread_layers[incoming].clone();
+        outgoing_layer.set_class_name("spread-layer center");
+        set_hidden(&outgoing_layer, false);
+        incoming_layer.set_class_name(&format!("spread-layer offscreen-{start_side}"));
+        set_hidden(&incoming_layer, false);
+        let images = self.populate_spread_layer(&incoming_layer, &spread);
+
+        self.spread_token = self.spread_token.wrapping_add(1);
+        let token = self.spread_token;
+        self.spread_busy = true;
+        self.spread_pending_target = target;
+        self.spread_pending_delta = delta;
+        self.spread_pending_incoming = incoming;
+
+        let Some(rc) = self.self_ref.upgrade() else {
+            self.spread_busy = false;
+            return;
+        };
+        spawn_local(async move {
+            for image in images {
+                let _ = JsFuture::from(wait_image_loaded(&image)).await;
+                if image.complete() && image.natural_width() > 0 {
+                    let _ = JsFuture::from(image.decode()).await;
+                }
+            }
+            if let Ok(mut app) = rc.try_borrow_mut() {
+                app.finish_spread_prepare(token);
+            }
+        });
+    }
+
+    pub fn finish_spread_prepare(&mut self, token: u32) {
+        if token != self.spread_token {
+            return;
+        }
+        if self.mode != Mode::Double || self.end_screen {
+            self.spread_busy = false;
+            self.pending_spread_steps = 0;
+            return;
+        }
+        let target = self.spread_pending_target;
+        let delta = self.spread_pending_delta;
+        let incoming = self.spread_pending_incoming;
+        let active = 1 - incoming;
+        if target >= self.spreads.len() || self.dom.spread_layers.len() < 2 {
+            self.spread_busy = false;
+            return;
+        }
+        let outgoing_layer = self.dom.spread_layers[active].clone();
+        let incoming_layer = self.dom.spread_layers[incoming].clone();
+        let content_shift = if self.direction == Direction::Rtl {
+            delta.signum()
+        } else {
+            -delta.signum()
+        };
+        let start_side = if -content_shift > 0 { "right" } else { "left" };
+        let end_side = if content_shift > 0 { "right" } else { "left" };
+
+        outgoing_layer.set_class_name("spread-layer center animated");
+        incoming_layer.set_class_name(&format!("spread-layer offscreen-{start_side} animated"));
+        let _ = outgoing_layer.offset_width();
+        let _ = incoming_layer.offset_width();
+        outgoing_layer.set_class_name(&format!("spread-layer offscreen-{end_side} animated"));
+        incoming_layer.set_class_name("spread-layer center animated");
+
+        let old_page = self.current_page;
+        self.spread_index = target;
+        self.current_page = self.spreads[target].pages.first().copied().unwrap_or(0);
+        self.preload_around();
+        if old_page != self.current_page {
+            self.on_page_changed(old_page, self.current_page);
+        }
+        self.refresh_controls();
+        self.schedule_spread_complete(token);
+    }
+
+    pub fn schedule_spread_complete(&mut self, token: u32) {
+        let weak = self.self_ref.clone();
+        self.spread_timer = dom::TimeoutGuard::new(370, move || {
+            if let Some(rc) = weak.upgrade() {
+                if let Ok(mut app) = rc.try_borrow_mut() {
+                    app.complete_spread_slide(token);
+                }
+            }
+        });
+    }
+
+    pub fn complete_spread_slide(&mut self, token: u32) {
+        if token != self.spread_token || self.mode != Mode::Double {
+            return;
+        }
+        let incoming = self.spread_pending_incoming;
+        let outgoing = 1 - incoming;
+        if self.dom.spread_layers.len() >= 2 {
+            let outgoing_layer = self.dom.spread_layers[outgoing].clone();
+            let incoming_layer = self.dom.spread_layers[incoming].clone();
+            outgoing_layer.set_class_name("spread-layer");
+            set_hidden(&outgoing_layer, true);
+            outgoing_layer.set_inner_html("");
+            incoming_layer.set_class_name("spread-layer center");
+            set_hidden(&incoming_layer, false);
+            self.spread_active = incoming;
+        }
+        self.spread_listeners.clear();
+        self.spread_busy = false;
+        if self.pending_spread_steps != 0 && !self.end_screen {
+            let step = self.pending_spread_steps.signum();
+            self.pending_spread_steps -= step;
+            self.step_logical(step);
+        }
+    }
+
+    pub fn preload_around(&mut self) {
+        let total = self.total_pages();
+        if total == 0 || self.manifest.is_none() {
+            self.preload_imgs.clear();
+            return;
+        }
+        let mut wanted: HashSet<usize> = HashSet::new();
+        match self.mode {
+            Mode::Single => {
+                for delta in [-1i32, 1] {
+                    let idx = self.current_page as i32 + delta;
+                    if idx >= 0 && (idx as usize) < total {
+                        wanted.insert(idx as usize);
+                    }
+                }
+            }
+            Mode::Double => {
+                for spread_delta in [-1i32, 1] {
+                    let idx = self.spread_index as i32 + spread_delta;
+                    if idx >= 0 {
+                        if let Some(spread) = self.spreads.get(idx as usize) {
+                            for &page in &spread.pages {
+                                wanted.insert(page);
+                            }
+                        }
+                    }
+                }
+            }
+            Mode::Feed => {
+                // The feed manages its own lazy loading window.
+            }
+        }
+        self.preload_imgs.retain(|idx, _| wanted.contains(idx));
+        for idx in wanted {
+            if self.preload_imgs.contains_key(&idx) {
+                continue;
+            }
+            if idx >= self.page_urls.len() {
+                continue;
+            }
+            let image = img("mrv-preload");
+            image.set_src(&self.page_urls[idx]);
+            self.preload_imgs.insert(idx, image);
+        }
+    }
+
+    pub fn update_horiz_slider(&self) {
+        let show = self.mode == Mode::Single
+            && self.fit == Fit::Original
+            && self.dom.single_viewport.scroll_width() > self.dom.single_viewport.client_width();
+        set_hidden(&self.dom.horiz_progress, !show);
+        if !show {
+            return;
+        }
+        let viewport = &self.dom.single_viewport;
+        let track = &self.dom.horiz_progress;
+        let thumb = &self.dom.horiz_scroll;
+        let track_w = track.client_width().max(1);
+        let thumb_w = (track_w as f64 * viewport.client_width() as f64
+            / viewport.scroll_width().max(1) as f64)
+            .max(28.0)
+            .min(track_w as f64) as i32;
+        let max_left = (viewport.scroll_width() - viewport.client_width()).max(1);
+        let ratio = viewport.scroll_left() as f64 / max_left as f64;
+        let _ = thumb.style().set_property("width", &format!("{thumb_w}px"));
+        let _ = thumb.style().set_property(
+            "left",
+            &format!("{:.1}px", ratio * (track_w - thumb_w) as f64),
+        );
+    }
+
+    pub fn on_single_hscroll(&mut self) {
+        if self.mode == Mode::Single && self.fit == Fit::Original {
+            self.update_horiz_slider();
+        }
+    }
+
+    pub fn on_single_flow_wheel(&mut self, ev: &web_sys::WheelEvent) {
+        if self.mode != Mode::Single || self.fit != Fit::Original || !self.is_flow_layout() {
+            return;
+        }
+        let abs_dy = ev.delta_y().abs();
+        let abs_dx = ev.delta_x().abs();
+        if abs_dx > abs_dy {
+            return;
+        }
+        let step = if abs_dy > 0.0 && abs_dy < 2.0 {
+            48.0 * ev.delta_mode() as f64 + 48.0
+        } else {
+            abs_dy.max(0.0)
+        };
+        let delta = if ev.delta_y() > 0.0 { 1 } else { -1 };
+        let main = &self.dom.main;
+        let max = (main.scroll_height() - main.client_height()).max(0);
+        let amount = (step * 1.4).round() as i32;
+        let next = (main.scroll_top() + delta * amount).clamp(0, max);
+        if next != main.scroll_top() {
+            main.set_scroll_top(next);
+            let _ = ev.prevent_default();
+        }
+    }
+
+    pub fn show_toast(&mut self, message: &str) {
+        set_text(&self.dom.toast, message);
+        set_class(&self.dom.toast, "show", false);
+        set_hidden(&self.dom.toast, false);
+        let _ = self.dom.toast.offset_width();
+        set_class(&self.dom.toast, "show", true);
+    }
+
+    pub fn toggle_settings(&mut self) {
+        self.settings_open = !self.settings_open;
+        self.refresh_controls();
+        if !self.settings_open && self.mode == Mode::Double {
+            self.schedule_chrome_hover_hide();
+        }
+    }
+
+    pub fn close_settings(&mut self) {
+        if !self.settings_open {
+            return;
+        }
+        self.settings_open = false;
+        self.refresh_controls();
+        if self.mode == Mode::Double {
+            self.schedule_chrome_hover_hide();
+        }
+    }
+}
+
+fn wait_image_loaded(image: &HtmlImageElement) -> js_sys::Promise {
+    let image = image.clone();
+    js_sys::Promise::new(&mut move |resolve, _reject| {
+        if image.complete() {
+            let _ = resolve.call0(&JsValue::UNDEFINED);
+            return;
+        }
+        let img = image.clone();
+        let resolve_for_load = resolve.clone();
+        let on_load = Closure::once_into_js(move || {
+            let _ = resolve_for_load.call0(&JsValue::UNDEFINED);
+        });
+        let resolve_for_error = resolve.clone();
+        let on_error = Closure::once_into_js(move || {
+            let _ = resolve_for_error.call0(&JsValue::UNDEFINED);
+        });
+        let _ = img.add_event_listener_with_callback("load", on_load.unchecked_ref());
+        let _ = img.add_event_listener_with_callback("error", on_error.unchecked_ref());
+    })
+}
+
+pub fn compute_spreads(pages: &[Page], cover_alone: bool) -> Vec<Spread> {
+    let n = pages.len();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    if cover_alone && n > 0 {
+        out.push(Spread { pages: vec![0] });
+        i = 1;
+    }
+    while i < n {
+        if pages[i].is_wide() {
+            out.push(Spread { pages: vec![i] });
+            i += 1;
+            continue;
+        }
+        if i + 1 < n && !pages[i + 1].is_wide() {
+            out.push(Spread {
+                pages: vec![i, i + 1],
+            });
+            i += 2;
+        } else {
+            out.push(Spread { pages: vec![i] });
+            i += 1;
+        }
+    }
+    out
+}

@@ -1,0 +1,57 @@
+[package]
+name = "manga-reader"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde-wasm-bindgen = "0.6"
+console_error_panic_hook = "0.1"
+custom-elements = "0.2"
+
+[dependencies.web-sys]
+version = "0.3"
+features = [
+  "Window",
+  "Document",
+  "Element",
+  "HtmlElement",
+  "HtmlImageElement",
+  "HtmlAnchorElement",
+  "HtmlTextAreaElement",
+  "ShadowRoot",
+  "Node",
+  "NodeList",
+  "Text",
+  "Event",
+  "EventTarget",
+  "CustomEvent",
+  "CustomEventInit",
+  "MouseEvent",
+  "PointerEvent",
+  "KeyboardEvent",
+  "WheelEvent",
+  "DomRect",
+  "CssStyleDeclaration",
+  "DomTokenList",
+  "Response",
+  "Request",
+  "RequestInit",
+  "Headers",
+  "Url",
+  "UrlSearchParams",
+  "Storage",
+  "Location",
+  "console",
+  "IntersectionObserver",
+  "IntersectionObserverEntry",
+  "IntersectionObserverInit",
+]

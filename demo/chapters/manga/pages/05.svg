@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1350" viewBox="0 0 900 1350">
+  <defs>
+    <pattern id="dots" width="12" height="12" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.6" fill="#f1ebdf" opacity="0.2"/></pattern>
+    <linearGradient id="night" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1a2834"/>
+      <stop offset="0.55" stop-color="#314654"/>
+      <stop offset="1" stop-color="#17212a"/>
+    </linearGradient>
+    <linearGradient id="warm" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f1c36b"/>
+      <stop offset="1" stop-color="#c68b39"/>
+    </linearGradient>
+  </defs>
+  <rect width="900" height="1350" fill="#f1ebdf"/>
+
+  <g transform="translate(46 44)">
+    <rect width="808" height="548" fill="url(#night)" stroke="#161616" stroke-width="5"/>
+    <rect width="808" height="548" fill="url(#dots)" opacity="0.5"/>
+    <g stroke="#c8d6df" stroke-width="2" opacity="0.35">
+      <line x1="0" y1="90" x2="808" y2="30"/>
+      <line x1="0" y1="170" x2="808" y2="96"/>
+      <line x1="0" y1="260" x2="808" y2="180"/>
+    </g>
+    <g transform="translate(70 186)">
+      <g fill="#0c1319">
+        <rect x="0" y="176" width="120" height="186"/>
+        <rect x="132" y="118" width="96" height="244"/>
+        <rect x="240" y="210" width="150" height="152"/>
+        <rect x="520" y="140" width="126" height="222"/>
+        <rect x="658" y="200" width="80" height="162"/>
+      </g>
+      <g fill="#e8b65b">
+        <rect x="154" y="148" width="20" height="28"/><rect x="188" y="148" width="20" height="28"/>
+        <rect x="154" y="196" width="20" height="28"/><rect x="188" y="196" width="20" height="28"/>
+        <rect x="562" y="172" width="20" height="28"/><rect x="594" y="172" width="20" height="28"/>
+        <rect x="562" y="226" width="20" height="28"/>
+      </g>
+      <g transform="translate(250 116)">
+        <rect x="0" y="58" width="250" height="168" rx="24" fill="url(#warm)" stroke="#111" stroke-width="5"/>
+        <rect x="20" y="80" width="210" height="80" rx="8" fill="#1b2832"/>
+        <g fill="#f8dd9e">
+          <rect x="32" y="90" width="42" height="60" rx="4"/><rect x="82" y="90" width="42" height="60" rx="4"/>
+          <rect x="132" y="90" width="42" height="60" rx="4"/><rect x="182" y="90" width="36" height="60" rx="4"/>
+        </g>
+        <g fill="#ffe8ae">
+          <circle cx="52" cy="162" r="13"/><circle cx="196" cy="162" r="13"/>
+        </g>
+        <rect x="0" y="188" width="250" height="38" fill="#96601f"/>
+      </g>
+      <g stroke="#bfd0db" stroke-width="3" opacity="0.65" fill="none">
+        <path d="M0 40 C 180 12, 520 32, 776 8"/>
+        <line x1="390" y1="0" x2="390" y2="120"/>
+      </g>
+      <g fill="#e6edf2" opacity="0.4">
+        <rect x="388" y="366" width="6" height="26"/><rect x="420" y="366" width="6" height="26"/>
+        <rect x="452" y="366" width="6" height="26"/><rect x="484" y="366" width="6" height="26"/>
+      </g>
+    </g>
+    <rect x="0" y="474" width="808" height="74" fill="#111a21" opacity="0.85"/>
+    <text x="30" y="520" font-family="Segoe UI, Arial, sans-serif" font-size="25" fill="#cbd9e2">Где-то за спиной звякнул колокольчик трамвая.</text>
+    <g fill="#f1ebdf" stroke="#161616" stroke-width="4">
+      <path d="M574 80 C 622 44, 768 48, 794 96 C 752 142, 620 140, 574 80 Z"/>
+    </g>
+    <text x="686" y="104" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="24" fill="#161616">Я успел.</text>
+  </g>
+
+  <g transform="translate(46 620)">
+    <rect width="388" height="664" fill="#2a3c4a" stroke="#161616" stroke-width="5"/>
+    <rect x="26" y="28" width="336" height="260" fill="#17242e" stroke="#161616" stroke-width="4"/>
+    <g fill="#f0c064">
+      <rect x="54" y="64" width="72" height="188" rx="8"/>
+      <rect x="150" y="64" width="72" height="188" rx="8"/>
+      <rect x="246" y="64" width="72" height="188" rx="8"/>
+    </g>
+    <g fill="#1b2933" opacity="0.75">
+      <rect x="54" y="104" width="72" height="16"/><rect x="150" y="104" width="72" height="16"/><rect x="246" y="104" width="72" height="16"/>
+      <rect x="54" y="180" width="72" height="14"/><rect x="150" y="180" width="72" height="14"/><rect x="246" y="180" width="72" height="14"/>
+    </g>
+    <g transform="translate(88 318)">
+      <circle cx="96" cy="76" r="58" fill="#d9b38c"/>
+      <path d="M38 70 C 42 10, 150 10, 154 70 C 126 40, 66 40, 38 70 Z" fill="#1b242d"/>
+      <rect x="44" y="214" width="104" height="186" rx="30" fill="#344655"/>
+      <path d="M64 214 L 128 214 L 108 152 L 84 152 Z" fill="#d9b38c"/>
+      <circle cx="74" cy="76" r="6" fill="#1b242d"/><circle cx="118" cy="76" r="6" fill="#1b242d"/>
+      <path d="M78 102 C 90 112, 102 112, 114 102" fill="none" stroke="#704435" stroke-width="4" stroke-linecap="round"/>
+    </g>
+    <g fill="#f1ebdf" stroke="#161616" stroke-width="4">
+      <path d="M52 546 C 96 514, 300 516, 338 558 C 296 604, 104 602, 52 546 Z"/>
+    </g>
+    <text x="196" y="570" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="600" fill="#161616">Не оборачивайся.</text>
+  </g>
+
+  <g transform="translate(466 620)">
+    <rect width="388" height="664" fill="#1e2a34" stroke="#161616" stroke-width="5"/>
+    <rect width="388" height="664" fill="url(#dots)" opacity="0.35"/>
+    <g transform="translate(66 96)">
+      <circle cx="128" cy="140" r="104" fill="#d9b38c"/>
+      <path d="M22 134 C 36 4, 220 4, 234 134 C 188 88, 68 88, 22 134 Z" fill="#18222b"/>
+      <rect x="62" y="128" width="48" height="16" rx="8" fill="#18222b"/>
+      <rect x="146" y="128" width="48" height="16" rx="8" fill="#18222b"/>
+      <path d="M104 196 C 118 192, 138 192, 152 196" fill="none" stroke="#744636" stroke-width="5" stroke-linecap="round"/>
+      <path d="M34 356 C 86 280, 176 280, 226 356 L 252 520 L 8 520 Z" fill="#314250"/>
+      <rect x="116" y="330" width="24" height="90" fill="#c94b32"/>
+    </g>
+    <text x="194" y="590" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="21" fill="#b9cbd7" letter-spacing="2">03:40 · ДЕПО</text>
+  </g>
+  <text x="854" y="1322" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="22" fill="#7d776c">05 / 08</text>
+</svg>

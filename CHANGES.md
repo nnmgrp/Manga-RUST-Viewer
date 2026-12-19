@@ -1,0 +1,388 @@
+# Изменения v0.2.0 — наружный API и чистка слушателей
+
+Дата: 2026-12-18. Все пункты проверены компиляцией (`cargo check --workspace`, 0 предупреждений),
+полной сборкой (`trunk build --release`) и живым смоук-тестом в headless Chrome (см. конец файла).
+
+## Зачем
+
+Раньше читалка общалась с сайтом только атрибутами: данные можно было подать только
+URL-ом манифеста, а наружу не выходило ни одного события — сайт не мог узнать текущую
+страницу, конец главы или ошибку загрузки. Плюс слушатели событий ставились «навсегда»
+(`Closure::forget()` без снятия): при каждом повторном монтировании элемента
+(SPA, модальное окно) старое приложение оставалось в памяти и продолжало ловить
+события `window`. Теперь всё это исправлено.
+
+## 1. События `mrv-*` (dispatch на элемент-хост, `bubbles + composed`)
+
+| Событие | detail | Когда |
+| --- | --- | --- |
+| `mrv-chapter-change` | `{pages, series, title, chapterLabel, manifest, inline}` | Манифест главы применён; первое срабатывание = готовность читалки |
+| `mrv-page-change` | `{page, pages}` (нумерация с 1) | Сменилась текущая страница; дубли отбрасываются |
+| `mrv-chapter-end` | `{page, pages, hasNext}` | Достигнут конец главы (end-screen) |
+| `mrv-error` | `{message}` | Не удалось загрузить/разобрать манифест |
+
+Подписка: `el.addEventListener('mrv-page-change', e => e.detail.page)`.
+В режиме «разворот» (double) `page` — первая страница разворота.
+
+Файлы: `app/mod.rs` (`emit`, `emit_page_change`, `js_object`), `app/render.rs`
+(emit в `refresh_controls` и `apply_manifest`), `app/nav.rs` (`show_end_screen`,
+заодно защита от повторного открытия end-screen), `app/mod.rs::apply_load_error`.
+
+## 2. `set_manifest_data` — данные главой объектом из JS
+
+```js
+mrvBindings.set_manifest_data(document.querySelector('manga-reader'), {
+  series: '…', title: '…', chapterLabel: 'Глава 42', readingDirection: 'ltr',
+  pages: [{url, width, height}], chaptersUrl, commentsUrl // последние — опционально
+});
+```
+
+- Схема совпадает с `manifest.json` (парсинг тем же serde-типом `Manifest`,
+  десериализация через `serde-wasm-bindgen`).
+- Относительные пути страниц разрешаются от адреса текущей страницы.
+- Повторный вызов `Retry` и «Повторить» при ошибке тоже работает (манифест
+  хранится в `inline_manifest`).
+- Синхронный вызов из обработчика `mrv-*` вернёт отклонение вместо паники
+  (`try_borrow_mut`), т.к. событие уже находится внутри `borrow_mut` читалки.
+- Экспорт: `lib.rs::set_manifest_data`; поиск приложения по элементу — реестр
+  `APPS` в `app/mod.rs` (`Vec<(JsValue, Weak<…>)>`, мёртвые записи вычищаются).
+  Также экспортирован `manga_reader_version()`.
+
+## 3. Очистка слушателей: `disconnected_callback` + повторное подключение
+
+- `dom.rs`: `listen()` (с `Closure::forget()`) заменён на `ListenerGuard` +
+  `ListenerSet`. Guard при удалении снимает слушатель с цели
+  (`remove_event_listener_with_callback`) и освобождает замыкание — цикл
+  «замыкание → Rc<ReaderApp> → слушатели» разорван.
+- Шесть наборов слушателей с разными жизненными циклами:
+  - `listeners` — уровень приложения (навигация, клавиатура, window-события);
+  - `comments_listeners` / `chapters_listeners` / `feed_listeners` /
+    `spread_listeners` / `end_listeners` — пересоздаются при каждой
+    перерисовке соответствующего блока (раньше утечкали при каждом рендере).
+- `lib.rs`: реализован `disconnected_callback` → `ReaderApp::detach_listeners()`;
+  в `connected_callback` при повторном подключении вызывается
+  `ReaderApp::reattach()` (слушатели восстанавливаются, при незавершённой
+  загрузке — повторный запрос манифеста).
+
+## 4. `embed.js`: относительные пути + видимый провал загрузки
+
+`tools/embed-loader/src/main.rs` переписан: пути glue-JS и WASM извлекаются из
+сгенерированного Trunk-скрипта и записываются относительными к самому `embed.js`
+(`new URL('./…', import.meta.url)`). Теперь `dist/` кладётся в любую подпапку
+сайта (например `/static/mrv/`) без правок. Провал загрузки оборачивается в
+`try/catch`: сообщение в консоль + событие `mrv-failed` — вместо
+«молча пустого» элемента. Глобальные имена не пересекаются с чужим
+Trunk/WASM на сайте: `window.mrvBindings` (биндинги), события `mrv-ready` и
+`mrv-failed` (подробнее — §13).
+
+## 5. Прочее
+
+- Версия поднята до 0.2.0; `start()` логирует `[manga-reader] v…`.
+- `demo/embed-example.html`: пример встройки в подпапку + образцы подписки на
+  события.
+- Из зависимостей добавлена только `serde-wasm-bindgen = "0.6"` (замена
+  deprecated `JsValue::into_serde`).
+
+## Как пересобрать
+
+```bash
+trunk build --release          # dist/ + новый хеш
+cargo run -p embed-loader      # dist/embed.js (относительные пути)
+# локальный демо-сервер: start-demo.bat / cargo run -p demo-server
+```
+
+## 6. Вариант 3: своя система комментариев (`comments-api`)
+
+Реализован интерфейс «своей системы» по контракту `COMMENTS-CONTRACT.md`
+(замена read-only `commentsUrl`-режима; вариант 2 — адаптер под чужой API —
+это та же интеграция, только источником становится прокси хоста).
+
+Как подключить:
+
+```html
+<manga-reader
+  manifest="/api/chapters/42/manifest.json"
+  comments="open"
+  comments-api="/api/comments"
+  comments-token="session-token-из-хоста"
+  comments-me="author-id-текущего-пользователя">
+</manga-reader>
+```
+
+- `comments-api`: `GET {base}?chapter={id}` → `{ok, data:{items:[Comment], nextCursor}}`;
+  приоритетнее `commentsUrl` (атрибут приоритетнее поля манифеста).
+- `comments-token`: `Authorization: Bearer …` на все запросы API (читалка не знает паролей).
+- `comments-me`: `authorId` текущего пользователя — для бейджа «Мой» и кнопки удаления.
+- POST: `POST {base}` `{chapter, text}` → `{ok, data:{comment}}` (поле ввода в панели).
+- DELETE: `DELETE {base}/{id}` → удаляет свой комментарий (кнопка на карточке «Мой»).
+- Like: `PUT {base}/{id}/like` → `{ok, data:{likes, likedByMe}}`; счётчик берётся из ответа.
+- Удалённые комментарии (`deleted:true`) рендерятся как «Комментарий удалён».
+- Без `comments-api` поведение прежнее: static JSON read-only с локальным
+  мгновенным лайком (без сети); без токена отправка возможна (гостем),
+  кнопка удаления не показывается.
+- Мок API для локальной проверки — в `demo-server`: `/api/comments`
+  (GET/POST/DELETE/PUT like, состояние в памяти процесса, сбрасывается
+  перезапуском). Демо-токены: `demo-token` («Ты»), `demo-kirill` («Кирилл»),
+  без токена — «Гость». Пример: `demo/embed-api-example.html`.
+
+Файлы: `manifest.rs` (`comments_api`, расширенная модель `Comment`,
+`CommentsApiPage/Mutation`), `app/mod.rs` (атрибуты, загрузка с приоритетом,
+DOM формы, обработчики), `app/comments.rs` (загрузка, `api_request`,
+`post/delete/toggle_like`), `app/render.rs` (сброс состояния), `style.css`
+(форма/бейджи), `icons.rs` (`send`).
+
+## Что осталось (осознанно не тронуто)
+
+- Пагинация API (cursor) в UI не реализована: загружается только первая
+  страница `items`; `nextCursor` приходит в ответе, но в состоянии читалки
+  не хранится (признано и зафиксировано как известное ограничение).
+- Ответы на комментарии (`parentId`/дерево) и realtime-обновления не
+  реализованы — только плоский список по вкладкам «К странице»/«К главе».
+- Авторизация целиком на стороне хоста: читалка принимает готовый токен и
+  `authorId`, логин/регистрацию/антифрод не знает.
+- Лайки без `comments-api` по-прежнему только в памяти (исчезают при
+  перезагрузке) — это режим «статического JSON», не API.
+
+## Смоук-тест (живой Chrome; demo/embed-example.html + demo/embed-api-example.html)
+
+Базовый сценарий (embed-example):
+- элемент рендерится, манифест загружен (8 страниц);
+- `mrv-page-change` `{page:2,pages:8}` при клике по навигации;
+- `mrv-chapter-end` `{page:8,pages:8,hasNext:true}` при выходе за последнюю
+  страницу (в RTL-манифесте «вперёд» — ArrowLeft);
+- `set_manifest_data` с inline-объектом: глава «Глава из JS» загружена,
+  `mrv-chapter-change` c `inline:true`;
+- `el.remove()` → клавиатура/навигация мертвы (слушатели сняты), ошибок нет;
+  повторный `appendChild` → слушатели работают, клик листает страницы;
+- ошибок в консоли нет.
+
+Сценарий варианта 3 (embed-api-example, мок `demo-server`):
+- комментарии грузятся через `GET /api/comments?chapter=…` с Bearer-токеном;
+- смена главы через список глав → новый запрос с актуальным `Authorization`,
+  «Загрузка…» не зависает (фикс manifest-атрибута);
+- POST нового комментария → карточка с бейджем «Мой» и кнопкой удаления;
+- DELETE → комментарий помечается `deleted` (мягкое удаление, «Комментарий удалён»),
+  после перезагрузки страницы остаётся удалённым;
+- PUT like → счётчик и `likedByMe` из ответа, повторный клик не дублирует;
+- `reattach()` после `remove()`/`appendChild()` при открытых комментариях:
+  слушатели восстановлены, список на месте;
+- ошибок в консоли нет.
+
+## 7. Аудит Gemini 4 Helium: учтённые P0-правки
+
+Внешний аудит подтвердил базовые инженерные решения (минимальный граф зависимостей,
+`opt-level = "s"` / `lto` / `wasm-opt="z"`, RAII-слушатели, события `mrv-*`) и не нашёл
+повода переписывать читалку на фреймворк. Найденные проблемы — точечные; закрыта
+пачка P0 (критично для продакшена и встраивания):
+
+- `dom.rs`: добавлен `TimeoutGuard` — RAII-таймер вместо `Closure::forget()`.
+  Три таймера (`schedule_spread_complete`, `schedule_chrome_hover_hide`,
+  `schedule_chrome_hide`) больше не удерживают `Rc<RefCell<ReaderApp>>` после
+  отключения элемента; таймеры сбрасываются при смене режима/экрана.
+- `lib.rs`: `observed_attributes` дополнен `comments-api`, `comments-token`,
+  `comments-me`; колбэки custom element переведены на `try_borrow_mut` с
+  отложенным применением через `spawn_local` (хост не сломает приложение
+  синхронным вызовом из обработчика `mrv-*`).
+- `manifest.rs`: `Comment` переведён на `#[serde(rename_all = "camelCase")]`
+  (соответствует контракту), добавлены `updatedAt`, `CommentsApiError` и
+  `error` в ответы `CommentsApiPage` / `CommentsApiMutation`.
+- `app/mod.rs`: добавлены поля `host_comments_api`, `comments_req_token`,
+  `spread_timer`, `chrome_timer`. `reload()` больше не сбрасывает
+  `host_comments_api`/`comments_token`/`my_author_id`; атрибуты комментариев
+  реактивны в `on_attribute_changed`; `reattach()` восстанавливает все 6
+  наборов слушателей и UI (главы, лента, комментарии); загрузка API вынесена
+  в `spawn_comments_load` с инвалидацией устаревших запросов.
+- `app/render.rs`: убрано `self.comments_token = None;` из `apply_manifest()`
+  (при переключении главы Bearer-токен больше не теряется).
+- `app/comments.rs`: мягкое удаление (`deleted = true`, без `retain`),
+  единый `api_request` с URL-кодированием сегментов и разбором
+  `{ok:false, error:{message}}`; `fetch_json_api` удалён.
+- `tools/demo-server`: `MockComment` в `camelCase` (+`updatedAt`), строгий
+  роутинг `/api/comments[/…]`, декодирование ID в DELETE/PUT.
+- `COMMENTS-CONTRACT.md` и `demo/embed-api-example.html` выровнены под
+  фактический клиент (`comments-api` = URL коллекции; `comments-tab="chapter"`).
+
+## 8. P1-правки (аудит, безопасность и состояние)
+
+- URL-безопасность: добавлен `safe_url()` для href/src (`http(s)` и
+  относительные пути); подстановки в `forumUrl` (`{series}`, `{title}`, …)
+  URL-кодируются, чтобы спецсимволы не ломали параметры. Строгий вариант
+  `safe_url_strict()` для API, манифеста и аватарок — в §9–§10.
+- Состояние лайков: `toggle_like_api` обновляет `self.comments`
+  (`likes`/`likedByMe`) — при перерисовке лайк не откатывается; добавлена
+  защита от двойного клика (`comments_liking`). Проверки актуальности
+  ответов (`load_token` / `comments_req_token`) — в §9.
+- Форма отправки: лишний click-обработчик `.cp-send` убран (кнопка уже
+  `type="submit"` внутри формы).
+- CSS: добавлены `--danger`/`--danger-soft` (светлая и тёмная темы);
+  `.feed-page.error` перестал мигать shimmer.
+
+## 9. P1-добивка по ревью (гонки, URL, навигация, CSS)
+
+- Чувствительные параметры `comments-api` / `comments-token` / `comments-me`
+  читаются ТОЛЬКО из атрибутов хоста (`host.get_attribute`), а не из
+  query-строки в standalone. Добавлен `safe_url_strict()`: запрещает
+  протокол-относительные `//host` и якоря `#…` (применён к `comments-api`,
+  `comment.avatar`, `chapter.cover`, `entry.url`). `on_attribute_changed`
+  для `"comments"` понимает `open`/`closed`/`1`/`0`, а не только `off`.
+- Гонки мутаций закрыты: POST/PUT like/DELETE проверяют `comments_req_token`
+  (смена токена посреди запроса не применяет ответ и не блокирует форму);
+  в `spawn_comments_load()` сбрасываются `comments_sending` и
+  `comments_liking`; у кнопки удаления добавлена защита от двойного клика
+  (ключ `del:{id}`); Err-ветки лайка/удаления/POST проверяют токен до
+  показа тоста и снимают блокировку.
+- Локальный лайк (без API): корректно учитывается изначально лайкнутый
+  комментарий; обновление `self.comments` ограничено текущей вкладкой
+  (см. §10).
+- Кнопка отправки `.cp-send`: добавлен `disabled` на время запроса,
+  снимается в Ok/Err/смене токена; submit переведён на `try_borrow`.
+- `lib.rs`: отложенный `disconnected_callback` проверяет `is_connected()`
+  — `remove()+appendChild()` во время заимствования не сносит слушатели.
+- `nav.rs`: `on_resize` ленты сравнивает фактический класс `layout-flow`
+  (не `was_flow = is_flow_layout()` до refresh); убран двойной
+  `update_horiz_slider()`; в `Fit::Original` ресайз больше не перецентрирует
+  (только ограничивает `scroll_left`), горизонтальный свайп не листает
+  страницу (панорама); `Escape` в середине главы Double и `end_to_comments`
+  учитывают `comments_enabled`.
+- `end_page.rs`: кнопка `.end-comments` рисуется только при
+  `comments_enabled`; обложка следующей главы проходит `safe_url_strict`,
+  `decoding="async"`, `draggable="false"`. Поведение `chapter_number` для
+  главы вне списка — в §10.
+- `render.rs`: `render_single` не переприсваивает тот же `src`
+  (центрирование в Original вызывается вручную); `complete_spread_slide`
+  чистит `spread_listeners`; `decode()` вызывается только для успешно
+  загруженных изображений.
+- `mod.rs` `reattach()`: `refresh_shell_classes()` вызывается ДО
+  `setup_feed_mode`/прокрутки, чтобы `--flow-stage-h` был актуален.
+- CSS: `.cp-compose` в layout-flow получил `width:100%; max-width:none;
+  margin:0` и потоковый padding (не сжимается узкой полосой); `--danger*`
+  добавлены в `@media (prefers-color-scheme: dark)` для `auto`-темы;
+  `.feed-page.error` получил `min-height:120px; padding`; `.state-overlay`
+  поднят до `z-index:52` (перекрывает `.mr-top` в Double);
+  `prefers-reduced-motion` отключает spinner/shimmer/pulse/toast.
+- `HtmlImageElement::new().unwrap()` в аватарках заменён на `dom::img("")`
+  (`decoding="async"`, `draggable="false"`).
+
+## 10. Краевые случаи по ревью (источники данных, переключение на лету)
+
+- `safe_url_strict()` применён и к `commentsApi`/`commentsUrl` из самого
+  манифеста, а не только к атрибуту хоста (`start_manifest_load`):
+  схемы `javascript:`/`data:`/`//host`/`#…` из чужого манифеста отбрасываются.
+  Относительный `comment.avatar` без `./` определяется через `absolutize()`
+  от `comments-api` (если так не находится — fallback-инициал).
+- Локальный лайк обновляет только текущую вкладку комментариев
+  (`chapter` или конкретный ключ страницы, 1-based), а не все
+  `pages.values_mut()` — случайное совпадение `id` на разных страницах
+  больше не задевает лишние карточки.
+- `forumUrl`: при главе вне списка `chapter_number` теперь пустая строка,
+  а параметр `chapter=` удаляется из ссылки целиком — вместо литерального
+  `?`/`%3F`.
+- Смена `comments="off"` → `"open"` на лету запускает дозагрузку
+  комментариев (API или статичный JSON), а не оставляет пустую панель,
+  помеченную `comments_loaded = true` от `apply_no_comments`.
+
+## 11. Модерация комментариев
+
+- Контракт (`COMMENTS-CONTRACT.md`): `PUT .../pin`, `PUT .../hide`,
+  `PUT .../restore`, `POST .../report`, поля `hidden`/`hiddenBy`/`moderatedAt`
+  и `data.canModerate` (право даёт только сервер по токену; при отсутствии
+  поля — обратная совместимость со старыми серверами).
+- Модель `Comment` расширена (`hidden`, `hidden_by`, `moderated_at`);
+  `CommentsApiData.can_moderate`; `CommentsApiMutationData` — `can_moderate`,
+  `pinned`, `hidden`, `hidden_by`, `moderated_at`, `reported`.
+- UI: меню «⋮» на карточке, пункты по ролям: «Пожаловаться» (чужое),
+  «Удалить» (своё или модератору), «Закрепить/Открепить»,
+  «Скрыть/Восстановить» (модератор). Двухшаговое подтверждение
+  «Точно удалить?»/«Точно скрыть?»; закрытие по клику мимо, Escape и
+  повторному клику. Скрытый комментарий: бейдж «Скрыт» + заглушка
+  «Комментарий скрыт модератором.»; модератору — пометка «Скрыт модератором»
+  и приглушённый исходный текст. Лайк скрытого отключён.
+- Блокировки `like:`, `del:`, `pin:`, `hide:`, `report:` в `comments_liking`;
+  мутации проверяют `load_token` + `comments_req_token`.
+- `can_moderate` сбрасывается при смене токена, `reload()`,
+  `apply_manifest()`, `apply_no_comments()`, `spawn_comments_load()`.
+- `demo-server`: `AuthUser` + `auth_user` (безопасное сравнение Bearer без
+  байтового среза), `demo-mod` → «Модератор» (`mod-1`, canModerate: true);
+  GET очищает текст hidden-комментариев для не-модераторов; DELETE —
+  автору/модератору (иначе 403); pin/hide/restore — только модератору;
+  report — любому; `now_iso()` — реальная UTC-строка ISO 8601.
+- Демо: `demo/embed-api-example.html` — добавлены токены `demo-mod`/`mod-1`
+  и переключатель «Ты / Модератор» (меняет `comments-token` и `comments-me`);
+  `demo/index.html` — карточка «Пример с API и модерацией» со ссылкой на него.
+  Выбранная роль применяется при загрузке и на `pageshow`, у радиокнопок
+  `autocomplete="off"` — состояние переключателя и атрибуты читалки не
+  расходятся после возврата на страницу.
+- Клавиатура: `on_key_down` проверяет `composed_path()` — ввод в
+  `input`/`textarea`/`select`/`contenteditable` (в т.ч. в Shadow DOM) больше
+  не перехватывается навигацией: пробел и стрелки печатаются/двигают курсор,
+  страницы не листаются. Селектор полей —
+  `[contenteditable]:not([contenteditable="false"])` (голый атрибут, `true`,
+  `plaintext-only`; `false` не считается). После успешной отправки комментария
+  textarea теряет фокус, а хост получает его с `preventScroll` — управление
+  читалкой с клавиатуры возвращается, но только если поле всё ещё было в
+  фокусе (иначе фокус пользователя не перехватывается).
+- Поле комментария: Enter — отправить, Shift+Enter — новая строка (Enter с
+  пустым полем не вставляет перенос; после отправки фокус возвращается
+  читалке). Отправка по Enter вызывает общую логику отправки напрямую, без
+  синтетического `submit`-события: в части браузеров его диспатч приводил к
+  нативной перезагрузке формы. Отображение комментариев сохраняет переносы
+  строк: `.comment-text { white-space: pre-wrap; }`. Под переключателем ролей на
+  `embed-api-example.html` добавлен видимый индикатор: «Сейчас: Ты —
+  обычный пользователь…» / «Сейчас: Модератор — canModerate: true…».
+- Ветка `comments` off→open для статического `commentsUrl` проверяет
+  `load_token` и `comments_req_token` перед `apply_comments` — как в
+  `start_manifest_load` и `spawn_comments_load`.
+
+## 12. Направление чтения по сериям (per-series)
+
+- `manifest.rs`: в `Manifest` добавлен `seriesId` (`series_id: Option<String>`,
+  `#[serde(default)]` — старые манифесты совместимы).
+- `settings.rs`: вместо неиспользуемого `direction` в `StoredSettings` —
+  карта `seriesDirections` (`HashMap<String, String>`, алиас
+  `series_directions`, `#[serde(default)]`); старые записи в `localStorage`
+  читаются без ошибок.
+- Ключ серии (`compute_series_key`): `id:{seriesId}` → `series:{series в
+  нижнем регистре}` → `ch:{chaptersUrl}`.
+- `app/mod.rs`: `Direction::stored()` / `label_short()` / `label_long()`;
+  в настройках под сегментом направления — тихая подсказка `.sp-dir-hint`
+  («Автор задумал: справа налево (RTL)»; при расхождении — «… · выбрано LTR»
+  и класс `mismatch`); поля `series_directions`, `current_series_key`,
+  `recommended_direction`, `double_dir_warned`; `stored_settings()` пишет
+  карту; атрибут `direction` от хоста применяется сразу, не сохраняется как
+  выбор пользователя и не показывает тост; `reload()` сбрасывает ключ серии и
+  рекомендацию.
+- `apply_manifest()`: приоритет направления — сохранённое переопределение
+  серии → атрибут `direction` хоста → `readingDirection` манифеста → `RTL`.
+- `set_direction_user()`: хранит только расхождения с автором (возврат к
+  авторскому направлению удаляет запись из карты; карта ограничена 150
+  сериями); тосты «Сохранено для этой серии (автор задумал RTL)»,
+  «Включено LTR (автор задумал RTL)», «Возвращено направление автора (RTL)».
+- `switch_mode()`: разовый тост при входе в «Разворот» с неавторским
+  направлением («Для этой серии рекомендуется RTL — в развороте порядок
+  страниц изменён»).
+
+## 13. Предрелизные правки (передача dist/)
+
+- `tools/embed-loader`: глобальные имена переименованы под префикс `mrv` —
+  `window.mrvBindings`, события `mrv-ready` / `mrv-failed` (вместо
+  `window.wasmBindings` / `TrunkApplicationStarted` /
+  `TrunkApplicationFailed`), чтобы не пересечься с чужим WASM/Trunk на сайте.
+  `to_relative()` берёт только имя файла (без `?`/`#`) из путей
+  сгенерированного Trunk-скрипта, поэтому сборка не зависит от `public_url`;
+  `embed.js` строит пути от `import.meta.url`.
+- `demo/embed-example.html`, `lib.rs`: примеры переведены на `mrvBindings`.
+- Корневой `Cargo.toml`: `[profile.release] strip = true`; добавлен `LICENSE`
+  (MIT). В `index.html` у rust-ссылки добавлен `data-wasm-opt-params` с
+  фичами (`--enable-bulk-memory` и др.): при `strip = true` rustc 1.96
+  оставляет в `target_features` только `reference-types`, и старый wasm-opt
+  123 падает на валидации без явных флагов (wasm-bindgen при сборке
+  предупреждает о неполной секции — сборка и загрузка в браузере работают).
+- `style.css`: `:host` — `text-align: left; letter-spacing: normal`;
+  `.mr-root` — flex-колонка с `min-height: inherit`, `.mr-app` —
+  `flex: 1 1 0%` (страховка от схлопывания без `height` у родителя);
+  `.sp-dir-hint` (+ `.mismatch`); `.fit-width .single-canvas` —
+  `height: auto; min-height: 100%`; `will-change` у `.spread-layer` —
+  `auto`, `transform` — только у `.animated`; `-webkit-backdrop-filter`
+  продублирован перед всеми `backdrop-filter` (7 `blur(...)` и 2 `none`).
+- `demo-server` — локальный мок: нормализация переносов и лимит длины
+  комментария не добавлялись (это ограничения боевого бэкенда).

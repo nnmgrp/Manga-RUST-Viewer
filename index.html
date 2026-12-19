@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Manga Rust Viewer</title>
+  <style>
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #f3f3f6; }
+    body { font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif; }
+    manga-reader { display: block; width: 100%; height: 100%; }
+  </style>
+  <link data-trunk rel="rust" href="crates/manga-reader/Cargo.toml" data-wasm-opt="z"
+    data-wasm-opt-params="--enable-mutable-globals --enable-nontrapping-float-to-int --enable-bulk-memory --enable-sign-ext --enable-reference-types --enable-multivalue --enable-bulk-memory-opt" />
+</head>
+<body>
+  <manga-reader standalone home-url="/"></manga-reader>
+</body>
+</html>

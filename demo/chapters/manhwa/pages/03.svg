@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="2300" viewBox="0 0 900 2300">
+  <defs>
+    <linearGradient id="storm" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0c131c"/>
+      <stop offset="0.48" stop-color="#1f3145"/>
+      <stop offset="1" stop-color="#3d566b"/>
+    </linearGradient>
+    <linearGradient id="flash" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#dbe7f0"/>
+      <stop offset="1" stop-color="#7f9bb0"/>
+    </linearGradient>
+    <pattern id="rain" width="24" height="70" patternUnits="userSpaceOnUse">
+      <line x1="8" y1="0" x2="-8" y2="48" stroke="#dfeaf2" stroke-width="1.8" opacity="0.22"/>
+      <line x1="20" y1="20" x2="4" y2="68" stroke="#dfeaf2" stroke-width="1.2" opacity="0.14"/>
+    </pattern>
+  </defs>
+  <rect width="900" height="2300" fill="url(#storm)"/>
+  <rect width="900" height="2300" fill="url(#rain)"/>
+
+  <g fill="#0c141d">
+    <polygon points="0,1100 0,540 120,560 150,650 260,720 310,860 430,800 500,980 600,1060 680,890 790,960 900,1120 900,1300 0,1300"/>
+  </g>
+  <g fill="#9fb9cc" opacity="0.28">
+    <polygon points="430,400 360,650 430,610 390,850 560,560 470,590 530,400"/>
+  </g>
+  <g fill="#e6eef4">
+    <polygon points="430,400 386,592 430,566 402,742 498,560 448,584 482,400" opacity="0.9"/>
+  </g>
+
+  <g transform="translate(56 100)">
+    <text font-family="Segoe UI, Arial, sans-serif" font-size="22" letter-spacing="5" fill="#9fb7c8">ГРОЗА</text>
+    <text y="76" font-family="Segoe UI, Arial, sans-serif" font-size="72" font-weight="800" fill="#f0f2f4">Небо раскололось</text>
+    <text y="158" font-family="Segoe UI, Arial, sans-serif" font-size="56" font-weight="700" fill="#d8e3eb">на тысячу окон.</text>
+  </g>
+
+  <g transform="translate(70 960)">
+    <rect width="760" height="520" rx="18" fill="#101b25" opacity="0.7"/>
+    <text x="40" y="80" font-family="Segoe UI, Arial, sans-serif" font-size="26" fill="#d7a34b">ГРОХОТ</text>
+    <text x="40" y="150" font-family="Segoe UI, Arial, sans-serif" font-size="42" fill="#eef1f3">«Ты тоже это видел?»</text>
+    <text x="40" y="214" font-family="Segoe UI, Arial, sans-serif" font-size="34" fill="#c7d6e1">— спросил кто-то сверху.</text>
+    <g transform="translate(510 280)">
+      <circle cx="70" cy="68" r="56" fill="#d8b28b"/>
+      <path d="M14 60 C 22 4, 118 4, 126 60 C 96 34, 44 34, 14 60 Z" fill="#17222c"/>
+      <rect x="22" y="124" width="96" height="86" rx="24" fill="#3c5265"/>
+      <circle cx="52" cy="68" r="6" fill="#17222c"/><circle cx="88" cy="68" r="6" fill="#17222c"/>
+    </g>
+  </g>
+
+  <g transform="translate(56 1600)">
+    <rect width="788" height="590" fill="#0b131b" stroke="#0f1a24" stroke-width="6"/>
+    <rect width="788" height="590" fill="url(#flash)" opacity="0.1"/>
+    <g transform="translate(96 94)">
+      <rect width="596" height="8" fill="#8da6b8" opacity="0.5"/>
+      <g fill="#f1c36b" opacity="0.75">
+        <rect x="60" y="40" width="40" height="58"/><rect x="150" y="40" width="40" height="58"/>
+        <rect x="430" y="40" width="40" height="58"/><rect x="520" y="40" width="40" height="58"/>
+      </g>
+      <text x="300" y="356" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="40" fill="#eef1f3">Дождь стих так же внезапно,</text>
+      <text x="300" y="418" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="40" fill="#eef1f3">как и начался.</text>
+      <text x="660" y="520" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="22" fill="#9fb7c8">03 / 04</text>
+    </g>
+  </g>
+</svg>

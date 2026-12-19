@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1350" viewBox="0 0 900 1350">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#141d28"/>
+      <stop offset="1" stop-color="#263746"/>
+    </linearGradient>
+    <pattern id="dots" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="2" fill="#f1ebdf" opacity="0.12"/></pattern>
+  </defs>
+  <rect width="900" height="1350" fill="#f1ebdf"/>
+  <g transform="translate(46 44)">
+    <rect width="808" height="700" fill="url(#bg)" stroke="#161616" stroke-width="5"/>
+    <rect width="808" height="700" fill="url(#dots)"/>
+    <circle cx="404" cy="284" r="146" fill="none" stroke="#f1ebdf" stroke-width="3" opacity="0.35"/>
+    <circle cx="404" cy="284" r="96" fill="none" stroke="#f1ebdf" stroke-width="2" opacity="0.3"/>
+    <text x="404" y="262" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="24" letter-spacing="8" fill="#a9bccb">ТИХИЙ ГОРОД</text>
+    <text x="404" y="344" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="68" font-weight="800" fill="#f1ebdf">КОНЕЦ</text>
+    <text x="404" y="394" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="30" fill="#d5e0e8">главы 1</text>
+    <line x1="290" y1="430" x2="518" y2="430" stroke="#c94b32" stroke-width="5"/>
+    <g transform="translate(290 492)" fill="none" stroke="#f1ebdf" stroke-width="3">
+      <rect x="0" y="40" width="228" height="110" rx="16"/>
+      <path d="M0 86 L 228 86"/>
+      <text x="114" y="26" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="18" letter-spacing="4" fill="#a9bccb" stroke="none">ВХОДНОЙ БИЛЕТ</text>
+      <text x="70" y="112" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700" fill="#f1ebdf" stroke="none">№ 0007</text>
+      <text x="194" y="112" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="22" fill="#e9b95c" stroke="none">23:40</text>
+    </g>
+  </g>
+
+  <g transform="translate(46 772)">
+    <rect width="388" height="510" fill="#f8f4ec" stroke="#161616" stroke-width="5"/>
+    <text x="30" y="58" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#7b7264" letter-spacing="2">ДАЛЬШЕ</text>
+    <text x="30" y="126" font-family="Segoe UI, Arial, sans-serif" font-size="38" font-weight="800" fill="#161616">Глава 2.</text>
+    <text x="30" y="176" font-family="Segoe UI, Arial, sans-serif" font-size="38" font-weight="800" fill="#161616">Семь лет</text>
+    <text x="30" y="224" font-family="Segoe UI, Arial, sans-serif" font-size="38" font-weight="800" fill="#161616">спустя</text>
+    <g transform="translate(30 300)" stroke="#161616" stroke-width="3" fill="none">
+      <path d="M0 120 C 70 56, 168 58, 240 120"/>
+      <path d="M0 160 C 70 96, 168 98, 240 160" opacity="0.55"/>
+      <line x1="120" y1="12" x2="120" y2="170"/>
+      <circle cx="120" cy="12" r="9" fill="#c94b32" stroke="none"/>
+    </g>
+    <text x="30" y="466" font-family="Segoe UI, Arial, sans-serif" font-size="19" fill="#7b7264">Продолжение следует…</text>
+  </g>
+
+  <g transform="translate(466 772)">
+    <rect width="388" height="510" fill="#1d2934" stroke="#161616" stroke-width="5"/>
+    <text x="30" y="58" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#9fb3c4" letter-spacing="2">СПАСИБО ЗА ЧТЕНИЕ</text>
+    <text x="30" y="116" font-family="Segoe UI, Arial, sans-serif" font-size="27" fill="#e7edf2">Теперь можно выйти из</text>
+    <text x="30" y="154" font-family="Segoe UI, Arial, sans-serif" font-size="27" fill="#e7edf2">разворота и почитать</text>
+    <text x="30" y="192" font-family="Segoe UI, Arial, sans-serif" font-size="27" fill="#e7edf2">комментарии к страницам.</text>
+    <g transform="translate(30 250)">
+      <rect width="328" height="76" rx="16" fill="#2c3e4e"/>
+      <circle cx="42" cy="38" r="20" fill="#e9b95c"/>
+      <text x="80" y="34" font-family="Segoe UI, Arial, sans-serif" font-size="19" font-weight="700" fill="#f1ebdf">Комментарии</text>
+      <text x="80" y="58" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#9fb3c4">сбоку или снизу — как удобно</text>
+    </g>
+    <text x="30" y="452" font-family="Segoe UI, Arial, sans-serif" font-size="18" fill="#7f95a8">Manga Rust Viewer · демо-глава</text>
+  </g>
+  <text x="854" y="1322" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="22" fill="#7d776c">08 / 08</text>
+</svg>
