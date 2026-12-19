@@ -5,7 +5,6 @@ use web_sys::Url;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Manifest {
-    #[allow(dead_code)]
     #[serde(default)]
     pub id: String,
     #[serde(default)]

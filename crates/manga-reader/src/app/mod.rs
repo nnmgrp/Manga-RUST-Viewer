@@ -232,6 +232,44 @@ impl CommentsTab {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CommentsCredentials {
+    SameOrigin,
+    Include,
+    Omit,
+}
+
+impl CommentsCredentials {
+    fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "same-origin" | "same_origin" => Some(Self::SameOrigin),
+            "include" => Some(Self::Include),
+            "omit" => Some(Self::Omit),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn to_web_sys(self) -> web_sys::RequestCredentials {
+        match self {
+            Self::SameOrigin => web_sys::RequestCredentials::SameOrigin,
+            Self::Include => web_sys::RequestCredentials::Include,
+            Self::Omit => web_sys::RequestCredentials::Omit,
+        }
+    }
+}
+
+fn normalize_header_name(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty()
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
 #[derive(Clone, Debug)]
 pub struct Spread {
     pub pages: Vec<usize>,
@@ -349,6 +387,12 @@ pub struct ReaderApp {
     /// Bearer-токен для API комментариев (передаётся атрибутом comments-token
     /// или в манифесте; читалка не знает паролей).
     pub comments_token: Option<String>,
+    /// Политика credentials для fetch к commentsApi (по умолчанию same-origin).
+    pub comments_credentials: CommentsCredentials,
+    /// CSRF-токен хоста для POST/PUT/DELETE (опционально, для cookie-сессий).
+    pub comments_csrf: Option<String>,
+    /// Имя CSRF-заголовка (по умолчанию `X-CSRF-Token`, для Django можно `X-CSRFToken`).
+    pub comments_csrf_header: String,
     /// author_id текущего пользователя из сессии хоста (для «мой комментарий»).
     pub my_author_id: Option<String>,
     /// Идёт ли сейчас отправка (защита от двойного POST).
@@ -511,6 +555,20 @@ impl ReaderApp {
             .get_attribute("comments-token")
             .as_deref()
             .and_then(normalize_opt_attr);
+        let comments_credentials = host
+            .get_attribute("comments-credentials")
+            .as_deref()
+            .and_then(CommentsCredentials::parse)
+            .unwrap_or(CommentsCredentials::SameOrigin);
+        let comments_csrf = host
+            .get_attribute("comments-csrf")
+            .as_deref()
+            .and_then(normalize_opt_attr);
+        let comments_csrf_header = host
+            .get_attribute("comments-csrf-header")
+            .as_deref()
+            .and_then(normalize_header_name)
+            .unwrap_or_else(|| "X-CSRF-Token".to_string());
         let my_author_id = host
             .get_attribute("comments-me")
             .as_deref()
@@ -560,6 +618,9 @@ impl ReaderApp {
             comments_url: None,
             comments_api: host_comments_api.clone(),
             comments_token,
+            comments_credentials,
+            comments_csrf,
+            comments_csrf_header,
             my_author_id,
             comments_sending: false,
             comments_next_cursor: None,
@@ -841,6 +902,42 @@ impl ReaderApp {
                     }
                 }
             }
+            "comments-credentials" => {
+                let next =
+                    CommentsCredentials::parse(&value).unwrap_or(CommentsCredentials::SameOrigin);
+                if next != self.comments_credentials {
+                    self.comments_credentials = next;
+                    self.can_moderate = false;
+                    self.open_comment_menu = None;
+                    self.confirm_comment_action = None;
+                    if self.manifest.is_some()
+                        && self.comments_enabled
+                        && self.comments_api.is_some()
+                    {
+                        if let Some(rc) = self.self_ref.upgrade() {
+                            spawn_local(async move {
+                                let api = rc.try_borrow().ok().and_then(|app| {
+                                    if app.comments_enabled && app.manifest.is_some() {
+                                        app.comments_api.clone()
+                                    } else {
+                                        None
+                                    }
+                                });
+                                if let Some(api) = api {
+                                    spawn_comments_load(&rc, api);
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+            "comments-csrf" => {
+                self.comments_csrf = normalize_opt_attr(&value);
+            }
+            "comments-csrf-header" => {
+                self.comments_csrf_header =
+                    normalize_header_name(&value).unwrap_or_else(|| "X-CSRF-Token".to_string());
+            }
             "manifest" => {
                 let url = manifest_to_absolute(&value);
                 if url != self.manifest_url {
@@ -1010,9 +1107,11 @@ impl ReaderApp {
             return;
         }
         self.emitted_page = Some(page);
+        let chapter_id = self.manifest.as_ref().map(|m| m.id.trim()).unwrap_or("");
         self.emit(
             "mrv-page-change",
             &js_object(&[
+                ("chapterId", JsValue::from_str(chapter_id)),
                 ("page", JsValue::from(page)),
                 ("pages", JsValue::from(total as u32)),
             ]),
@@ -2217,7 +2316,7 @@ fn normalize_opt_attr(value: &str) -> Option<String> {
 /// Запустить загрузку комментариев через API с инвалидацией устаревших
 /// запросов через `comments_req_token` (смена токена/главы).
 fn spawn_comments_load(rc: &Rc<RefCell<ReaderApp>>, api: String) {
-    let (req_token, load_token, comments_token) = {
+    let (req_token, load_token, auth) = {
         let Ok(mut app) = rc.try_borrow_mut() else {
             return;
         };
@@ -2236,12 +2335,12 @@ fn spawn_comments_load(rc: &Rc<RefCell<ReaderApp>>, api: String) {
         (
             app.comments_req_token,
             app.load_token,
-            app.comments_token.clone(),
+            app.comments_api_auth(),
         )
     };
     let rc_inner = rc.clone();
     spawn_local(async move {
-        let result = load_comments_api(&rc_inner, &api, comments_token, None).await;
+        let result = load_comments_api(&rc_inner, &api, auth, None).await;
         if let Ok(mut app) = rc_inner.try_borrow_mut() {
             if app.load_token != load_token || app.comments_req_token != req_token {
                 return;

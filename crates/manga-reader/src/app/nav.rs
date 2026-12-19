@@ -258,9 +258,11 @@ impl ReaderApp {
         self.chrome_timer = None;
         self.chrome_hidden = false;
         self.chrome_token = self.chrome_token.wrapping_add(1);
+        let chapter_id = self.manifest.as_ref().map(|m| m.id.trim()).unwrap_or("");
         self.emit(
             "mrv-chapter-end",
             &js_object(&[
+                ("chapterId", JsValue::from_str(chapter_id)),
                 ("page", JsValue::from((self.current_page + 1) as u32)),
                 ("pages", JsValue::from(self.total_pages() as u32)),
                 ("hasNext", JsValue::from_bool(self.next_chapter().is_some())),

@@ -170,6 +170,7 @@ impl ReaderApp {
             self.apply_load_error("В манифесте нет страниц для отображения.".to_string());
             return false;
         }
+        let chapter_id = manifest.id.trim().to_string();
         let series = manifest.series.trim().to_string();
         let title = manifest.title.trim().to_string();
         let badge = manifest.chapter_label.trim().to_string();
@@ -279,6 +280,7 @@ impl ReaderApp {
         self.emit(
             "mrv-chapter-change",
             &js_object(&[
+                ("id", JsValue::from_str(&chapter_id)),
                 ("pages", JsValue::from(self.page_urls.len() as u32)),
                 ("series", JsValue::from_str(&series)),
                 ("title", JsValue::from_str(&title)),

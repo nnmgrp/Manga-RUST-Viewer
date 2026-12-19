@@ -37,6 +37,9 @@ impl CustomElement for ReaderElement {
             "comments-api",
             "comments-token",
             "comments-me",
+            "comments-credentials",
+            "comments-csrf",
+            "comments-csrf-header",
         ]
     }
 

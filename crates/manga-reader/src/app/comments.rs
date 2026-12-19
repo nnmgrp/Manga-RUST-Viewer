@@ -3,7 +3,7 @@ use crate::dom::{button, div, set_class, set_hidden, set_text, span};
 
 impl ReaderApp {
     pub fn effective_comments_tab(&self) -> CommentsTab {
-        if self.mode == Mode::Feed && self.is_flow_layout() {
+        if self.comments_api.is_some() || (self.mode == Mode::Feed && self.is_flow_layout()) {
             CommentsTab::Chapter
         } else {
             self.comments_tab
@@ -497,10 +497,11 @@ impl ReaderApp {
         set_hidden(&self.dom.comments_toggle, !self.comments_enabled);
         let compose_available = self.comments_enabled && self.comments_api.is_some();
         set_hidden(&self.dom.cp_compose, !compose_available);
-        let flow_feed_page_tab_hidden = self.mode == Mode::Feed && self.is_flow_layout();
+        let page_tab_hidden =
+            self.comments_api.is_some() || (self.mode == Mode::Feed && self.is_flow_layout());
         for (tab, btn) in &self.dom.cp_tabs {
-            set_hidden(btn, *tab == CommentsTab::Page && flow_feed_page_tab_hidden);
-            let active = if flow_feed_page_tab_hidden {
+            set_hidden(btn, *tab == CommentsTab::Page && page_tab_hidden);
+            let active = if page_tab_hidden {
                 *tab == CommentsTab::Chapter
             } else {
                 *tab == self.comments_tab
@@ -509,14 +510,16 @@ impl ReaderApp {
             let _ = btn.set_attribute("aria-selected", if active { "true" } else { "false" });
         }
 
-        let page_count = if self.comments_loaded {
-            self.comments.for_page(self.current_page).len()
-        } else {
+        let badge_count = if !self.comments_loaded {
             0
+        } else if self.comments_api.is_some() {
+            self.comments.chapter.len()
+        } else {
+            self.comments.for_page(self.current_page).len()
         };
-        if page_count > 0 {
+        if badge_count > 0 {
             set_hidden(&self.dom.comments_badge, false);
-            set_text(&self.dom.comments_badge, &page_count.to_string());
+            set_text(&self.dom.comments_badge, &badge_count.to_string());
         } else {
             set_hidden(&self.dom.comments_badge, true);
         }
@@ -526,10 +529,15 @@ impl ReaderApp {
             .dom
             .comments_toggle
             .set_attribute("aria-pressed", if toggle_active { "true" } else { "false" });
+        let toggle_title = if self.comments_api.is_some() {
+            format!("Комментарии к главе ({badge_count})")
+        } else {
+            format!("Комментарии к странице ({badge_count})")
+        };
         let _ = self
             .dom
             .comments_toggle
-            .set_attribute("title", &format!("Комментарии к странице ({page_count})"));
+            .set_attribute("title", &toggle_title);
 
         let (total_text, context_text) = if self.comments_loading && !self.comments_loaded {
             ("…".to_string(), "Загрузка комментариев…".to_string())
@@ -1425,7 +1433,26 @@ fn stable_hash(text: &str) -> usize {
     (hash as usize) % 6
 }
 
-fn api_base_and_token(rc: &Rc<RefCell<ReaderApp>>) -> Result<(String, Option<String>), String> {
+pub(crate) struct ApiAuth {
+    pub token: Option<String>,
+    pub credentials: CommentsCredentials,
+    pub csrf: Option<(String, String)>,
+}
+
+impl ReaderApp {
+    pub(crate) fn comments_api_auth(&self) -> ApiAuth {
+        ApiAuth {
+            token: self.comments_token.clone(),
+            credentials: self.comments_credentials,
+            csrf: self
+                .comments_csrf
+                .as_ref()
+                .map(|val| (self.comments_csrf_header.clone(), val.clone())),
+        }
+    }
+}
+
+fn api_base_and_auth(rc: &Rc<RefCell<ReaderApp>>) -> Result<(String, ApiAuth), String> {
     let app = rc
         .try_borrow()
         .map_err(|_| "Приложение занято".to_string())?;
@@ -1433,7 +1460,7 @@ fn api_base_and_token(rc: &Rc<RefCell<ReaderApp>>) -> Result<(String, Option<Str
         .comments_api
         .clone()
         .ok_or_else(|| "commentsApi не настроен".to_string())?;
-    Ok((api, app.comments_token.clone()))
+    Ok((api, app.comments_api_auth()))
 }
 
 pub(crate) struct CommentsApiLoaded {
@@ -1447,7 +1474,7 @@ pub(crate) struct CommentsApiLoaded {
 pub(crate) async fn load_comments_api(
     rc: &Rc<RefCell<ReaderApp>>,
     api_base: &str,
-    token: Option<String>,
+    auth: ApiAuth,
     cursor: Option<&str>,
 ) -> Result<CommentsApiLoaded, String> {
     let chapter_id = {
@@ -1460,7 +1487,7 @@ pub(crate) async fn load_comments_api(
             .unwrap_or_default()
     };
     let url = build_comments_list_url(api_base, &chapter_id, cursor);
-    let text = api_request(&url, "GET", token.as_deref(), None).await?;
+    let text = api_request(&url, "GET", &auth, None).await?;
     parse_api_page(&text)
 }
 
@@ -1488,7 +1515,7 @@ fn parse_api_page(text: &str) -> Result<CommentsApiLoaded, String> {
 }
 
 fn spawn_comments_load_more(rc: &Rc<RefCell<ReaderApp>>) {
-    let (api, cursor, token, load_token, req_token) = {
+    let (api, cursor, auth, load_token, req_token) = {
         let Ok(mut app) = rc.try_borrow_mut() else {
             return;
         };
@@ -1506,14 +1533,14 @@ fn spawn_comments_load_more(rc: &Rc<RefCell<ReaderApp>>) {
         (
             api,
             cursor,
-            app.comments_token.clone(),
+            app.comments_api_auth(),
             app.load_token,
             app.comments_req_token,
         )
     };
     let rc_inner = rc.clone();
     spawn_local(async move {
-        let result = load_comments_api(&rc_inner, &api, token, Some(&cursor)).await;
+        let result = load_comments_api(&rc_inner, &api, auth, Some(&cursor)).await;
         if let Ok(mut app) = rc_inner.try_borrow_mut() {
             if app.load_token != load_token || app.comments_req_token != req_token {
                 return;
@@ -1618,7 +1645,7 @@ fn build_comment_item_url(api_base: &str, comment_id: &str, suffix: &str) -> Str
 async fn api_request(
     url: &str,
     method: &str,
-    token: Option<&str>,
+    auth: &ApiAuth,
     body: Option<&str>,
 ) -> Result<String, String> {
     let window = dom::window();
@@ -1628,14 +1655,22 @@ async fn api_request(
             .set("Content-Type", "application/json")
             .map_err(|e| js_error_string(e.into()))?;
     }
-    if let Some(token) = token {
+    if let Some(token) = auth.token.as_deref() {
         headers
             .set("Authorization", &format!("Bearer {token}"))
             .map_err(|e| js_error_string(e.into()))?;
     }
+    if method != "GET" && method != "HEAD" {
+        if let Some((header_name, csrf_val)) = &auth.csrf {
+            headers
+                .set(header_name, csrf_val)
+                .map_err(|e| js_error_string(e.into()))?;
+        }
+    }
     let init = web_sys::RequestInit::new();
     init.set_method(method);
     init.set_headers(&headers);
+    init.set_credentials(auth.credentials.to_web_sys());
     if let Some(body) = body {
         init.set_body(&JsValue::from_str(body));
     }
@@ -1681,7 +1716,7 @@ pub(crate) async fn post_comment_api(
     rc: &Rc<RefCell<ReaderApp>>,
     text: &str,
 ) -> Result<(Comment, Option<bool>), String> {
-    let (api_base, token, chapter_id) = {
+    let (api_base, auth, chapter_id) = {
         let app = rc
             .try_borrow()
             .map_err(|_| "Приложение занято".to_string())?;
@@ -1694,14 +1729,14 @@ pub(crate) async fn post_comment_api(
             .as_ref()
             .and_then(|m| (!m.id.is_empty()).then(|| m.id.clone()))
             .unwrap_or_default();
-        (api, app.comments_token.clone(), chapter_id)
+        (api, app.comments_api_auth(), chapter_id)
     };
     let body = serde_json::json!({
         "chapter": chapter_id,
         "text": text,
     })
     .to_string();
-    let text = api_request(&api_base, "POST", token.as_deref(), Some(&body)).await?;
+    let text = api_request(&api_base, "POST", &auth, Some(&body)).await?;
     let parsed: CommentsApiMutation =
         serde_json::from_str(&text).map_err(|e| format!("Ошибка JSON ответа на POST: {e}"))?;
     if !parsed.ok {
@@ -1719,9 +1754,9 @@ pub(crate) async fn post_comment_api(
 
 /// DELETE комментария: {base}/{id} → {ok:true}.
 async fn delete_comment_api(rc: &Rc<RefCell<ReaderApp>>, comment_id: &str) -> Result<(), String> {
-    let (api_base, token) = api_base_and_token(rc)?;
+    let (api_base, auth) = api_base_and_auth(rc)?;
     let url = build_comment_item_url(&api_base, comment_id, "");
-    let text = api_request(&url, "DELETE", token.as_deref(), None).await?;
+    let text = api_request(&url, "DELETE", &auth, None).await?;
     let parsed: CommentsApiMutation =
         serde_json::from_str(&text).map_err(|e| format!("Ошибка JSON ответа на DELETE: {e}"))?;
     if !parsed.ok {
@@ -1738,9 +1773,9 @@ async fn toggle_like_api(
     rc: &Rc<RefCell<ReaderApp>>,
     comment_id: &str,
 ) -> Result<(u32, bool), String> {
-    let (api_base, token) = api_base_and_token(rc)?;
+    let (api_base, auth) = api_base_and_auth(rc)?;
     let url = build_comment_item_url(&api_base, comment_id, "/like");
-    let text = api_request(&url, "PUT", token.as_deref(), None).await?;
+    let text = api_request(&url, "PUT", &auth, None).await?;
     let parsed: CommentsApiMutation =
         serde_json::from_str(&text).map_err(|e| format!("Ошибка JSON ответа на like: {e}"))?;
     if !parsed.ok {
@@ -1760,9 +1795,9 @@ async fn toggle_pin_api(
     rc: &Rc<RefCell<ReaderApp>>,
     comment_id: &str,
 ) -> Result<Option<bool>, String> {
-    let (api_base, token) = api_base_and_token(rc)?;
+    let (api_base, auth) = api_base_and_auth(rc)?;
     let url = build_comment_item_url(&api_base, comment_id, "/pin");
-    let text = api_request(&url, "PUT", token.as_deref(), None).await?;
+    let text = api_request(&url, "PUT", &auth, None).await?;
     let parsed: CommentsApiMutation =
         serde_json::from_str(&text).map_err(|e| format!("Ошибка JSON ответа на pin: {e}"))?;
     if !parsed.ok {
@@ -1779,9 +1814,9 @@ async fn hide_comment_api(
     rc: &Rc<RefCell<ReaderApp>>,
     comment_id: &str,
 ) -> Result<(bool, Option<String>, Option<String>), String> {
-    let (api_base, token) = api_base_and_token(rc)?;
+    let (api_base, auth) = api_base_and_auth(rc)?;
     let url = build_comment_item_url(&api_base, comment_id, "/hide");
-    let text = api_request(&url, "PUT", token.as_deref(), None).await?;
+    let text = api_request(&url, "PUT", &auth, None).await?;
     let parsed: CommentsApiMutation =
         serde_json::from_str(&text).map_err(|e| format!("Ошибка JSON ответа на hide: {e}"))?;
     if !parsed.ok {
@@ -1802,9 +1837,9 @@ async fn restore_comment_api(
     rc: &Rc<RefCell<ReaderApp>>,
     comment_id: &str,
 ) -> Result<(bool, Option<String>), String> {
-    let (api_base, token) = api_base_and_token(rc)?;
+    let (api_base, auth) = api_base_and_auth(rc)?;
     let url = build_comment_item_url(&api_base, comment_id, "/restore");
-    let text = api_request(&url, "PUT", token.as_deref(), None).await?;
+    let text = api_request(&url, "PUT", &auth, None).await?;
     let parsed: CommentsApiMutation =
         serde_json::from_str(&text).map_err(|e| format!("Ошибка JSON ответа на restore: {e}"))?;
     if !parsed.ok {
@@ -1821,9 +1856,9 @@ async fn restore_comment_api(
 
 /// POST report: {base}/{id}/report {reason?} → {ok, data:{reported:true}}.
 async fn report_comment_api(rc: &Rc<RefCell<ReaderApp>>, comment_id: &str) -> Result<(), String> {
-    let (api_base, token) = api_base_and_token(rc)?;
+    let (api_base, auth) = api_base_and_auth(rc)?;
     let url = build_comment_item_url(&api_base, comment_id, "/report");
-    let text = api_request(&url, "POST", token.as_deref(), Some("{}")).await?;
+    let text = api_request(&url, "POST", &auth, Some("{}")).await?;
     let parsed: CommentsApiMutation =
         serde_json::from_str(&text).map_err(|e| format!("Ошибка JSON ответа на report: {e}"))?;
     if !parsed.ok {

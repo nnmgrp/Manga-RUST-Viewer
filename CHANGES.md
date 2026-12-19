@@ -416,3 +416,34 @@ DOM формы, обработчики), `app/comments.rs` (загрузка, `a
   сбрасывают курсор и перезагружают первую страницу; статический JSON
   (`commentsUrl`) по-прежнему показывает обычный счётчик без `+` и без кнопки.
 - Версия поднята до `0.2.1`.
+
+## 15. Догонка для интеграции с сайтом (id глав в событиях, cookie/CSRF, вкладка API)
+
+- `manifest.rs`: с `Manifest.id` снят `#[allow(dead_code)]`.
+- События: `mrv-chapter-change` теперь содержит `id` главы (`detail.id`);
+  `mrv-page-change` и `mrv-chapter-end` — `chapterId`. Хост может обновлять
+  URL и писать прогресс без парсинга URL манифеста.
+- Авторизация API комментариев: атрибут `comments-credentials` (`same-origin`
+  по умолчанию, `include`, `omit`) управляет политикой `credentials` у fetch;
+  `comments-csrf` + `comments-csrf-header` (по умолчанию `X-CSRF-Token`) —
+  CSRF-заголовок для `POST`/`PUT`/`DELETE` (на `GET`/`HEAD` не уходит).
+  Атрибуты добавлены в `observed_attributes` и читаются только из атрибутов
+  хоста; смена `comments-credentials` сбрасывает права/меню и перезагружает
+  комментарии. В `web-sys` добавлена фича `RequestCredentials`;
+  все запросы идут через `ApiAuth` (`token`, `credentials`, `csrf`), общий
+  `api_request()` используется во всех операциях API.
+- Вкладка «К странице» в API-режиме скрыта (`effective_comments_tab()` при
+  `comments-api` всегда «К главе»); бейдж кнопки комментариев показывает число
+  комментариев главы, `title` — «Комментарии к главе (N)». В статическом
+  JSON-режиме обе вкладки и бейдж страницы работают как раньше.
+- `COMMENTS-CONTRACT.md`, `README.md`: описаны новые атрибуты и поля событий.
+- Проверено в браузере (`demo/embed-api-example.html`): `mrv-chapter-change`
+  при переходе на главу 2 содержит `id: "manga-demo-2"`; `mrv-page-change`
+  (страницы 1→2→3) и `mrv-chapter-end` содержат `chapterId: "manga-demo-2"`;
+  с `comments-csrf="test-csrf"` и `comments-csrf-header="X-CSRFToken"`
+  заголовок `X-CSRFToken: test-csrf` уходит на `POST` и `PUT`, но не на `GET`;
+  при `comments-credentials="include"` `fetch` идёт с `credentials: include`;
+  невалидное имя заголовка откатывается к `X-CSRF-Token`; вкладка «К странице»
+  скрыта, бейдж и `title` показывают «Комментарии к главе (3)». В статическом
+  JSON (`embed-example.html`) обе вкладки видны, бейдж — по странице (2),
+  счётчик главы — `4` без `+` и без кнопки «Показать ещё».

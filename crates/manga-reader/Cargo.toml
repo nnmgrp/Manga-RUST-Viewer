@@ -45,6 +45,7 @@ features = [
   "Response",
   "Request",
   "RequestInit",
+  "RequestCredentials",
   "Headers",
   "Url",
   "UrlSearchParams",
