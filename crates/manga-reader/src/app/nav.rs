@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::render::compute_spreads;
 use crate::dom::set_class;
 
 impl ReaderApp {
@@ -119,15 +120,23 @@ impl ReaderApp {
     }
 
     pub fn step_visual(&mut self, visual_side: i32) {
+        self.step_visual_with_repeat(visual_side, false);
+    }
+
+    pub fn step_visual_with_repeat(&mut self, visual_side: i32, repeat: bool) {
         let logical = if self.direction == Direction::Rtl {
             -visual_side
         } else {
             visual_side
         };
-        self.step_logical(logical);
+        self.step_logical_with_repeat(logical, repeat);
     }
 
     pub fn step_logical(&mut self, delta: i32) {
+        self.step_logical_with_repeat(delta, false);
+    }
+
+    pub fn step_logical_with_repeat(&mut self, delta: i32, repeat: bool) {
         if self.manifest.is_none() {
             return;
         }
@@ -185,10 +194,6 @@ impl ReaderApp {
                     }
                     return;
                 }
-                if self.spread_busy {
-                    self.pending_spread_steps = (self.pending_spread_steps + delta).clamp(-4, 4);
-                    return;
-                }
                 let next = self.spread_index as i32 + delta;
                 if next < 0 {
                     return;
@@ -199,7 +204,7 @@ impl ReaderApp {
                     }
                     return;
                 }
-                self.request_spread_step(delta);
+                self.request_spread_step(delta, repeat);
             }
         }
     }
@@ -255,7 +260,6 @@ impl ReaderApp {
             return;
         }
         self.end_screen = true;
-        self.pending_spread_steps = 0;
         self.chrome_timer = None;
         self.chrome_hidden = false;
         self.chrome_token = self.chrome_token.wrapping_add(1);
@@ -473,26 +477,26 @@ impl ReaderApp {
         }
         match key.as_str() {
             "ArrowLeft" => {
-                self.step_visual(-1);
+                self.step_visual_with_repeat(-1, ev.repeat());
                 ev.prevent_default();
             }
             "ArrowRight" => {
-                self.step_visual(1);
+                self.step_visual_with_repeat(1, ev.repeat());
                 ev.prevent_default();
             }
             "PageDown" => {
-                self.step_logical(1);
+                self.step_logical_with_repeat(1, ev.repeat());
                 ev.prevent_default();
             }
             "PageUp" => {
-                self.step_logical(-1);
+                self.step_logical_with_repeat(-1, ev.repeat());
                 ev.prevent_default();
             }
             " " => {
                 if ev.shift_key() {
-                    self.step_logical(-1);
+                    self.step_logical_with_repeat(-1, ev.repeat());
                 } else {
-                    self.step_logical(1);
+                    self.step_logical_with_repeat(1, ev.repeat());
                 }
                 ev.prevent_default();
             }
@@ -1165,6 +1169,40 @@ impl ReaderApp {
         self.feed_width = width;
         self.persist();
         self.refresh_shell_classes();
+        self.refresh_controls();
+    }
+
+    pub fn set_cover_alone_user(&mut self, alone: bool) {
+        if self.cover_alone == alone {
+            self.refresh_controls();
+            return;
+        }
+        self.cover_alone = alone;
+        if self.mode == Mode::Double {
+            if self.manifest.is_none() {
+                self.refresh_controls();
+                return;
+            }
+            let old_page = self.current_page;
+            self.cancel_spread_animation();
+            self.reset_spread_layers();
+            let pages = self.manifest.as_ref().map(|m| m.pages.clone());
+            if let Some(pages) = pages {
+                self.spreads = compute_spreads(&pages, self.cover_alone);
+            }
+            if !self.spreads.is_empty() {
+                let index = self.spread_index_for_page(old_page);
+                self.spread_index = index;
+                self.end_screen = false;
+                self.current_page = self.spreads[index]
+                    .pages
+                    .first()
+                    .copied()
+                    .unwrap_or(old_page);
+                self.render_spread();
+            }
+            self.hide_chrome_for_content();
+        }
         self.refresh_controls();
     }
 

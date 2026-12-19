@@ -107,8 +107,12 @@ impl ReaderApp {
             || self.page_brightness < 100;
         set_class(&self.dom.sp_appearance_btn, "has-custom", has_custom);
         set_hidden(&self.dom.feed_width_section, self.mode != Mode::Feed);
+        set_hidden(&self.dom.cover_alone_section, self.mode != Mode::Double);
         for (width, btn) in &self.dom.feed_width_opts {
             set_pressed(btn, *width == self.feed_width);
+        }
+        for (alone, btn) in &self.dom.cover_alone_opts {
+            set_pressed(btn, *alone == self.cover_alone);
         }
         for el in qsa(&self.dom.stage_presets, ".sp-preset") {
             let id = el.get_attribute("data-preset").unwrap_or_default();
@@ -291,6 +295,8 @@ impl ReaderApp {
             .unwrap_or(Direction::Rtl);
 
         let cover_alone = manifest.cover_alone.unwrap_or(true);
+        self.cover_alone = cover_alone;
+        self.cancel_spread_animation();
         self.spreads = compute_spreads(&manifest.pages, cover_alone);
         self.page_urls = manifest.pages.iter().map(|p| p.url.clone()).collect();
         if self.current_page >= self.page_urls.len() {
@@ -410,6 +416,8 @@ impl ReaderApp {
             return;
         }
         self.current_page = self.current_page.min(total - 1);
+        self.single_img_token = self.single_img_token.wrapping_add(1);
+        let token = self.single_img_token;
         let url = self.page_urls[self.current_page].clone();
         let title = self.page_title(self.current_page);
         self.dom
@@ -446,10 +454,38 @@ impl ReaderApp {
                 let _ = img_style.remove_property("height");
             }
         }
-        if self.dom.single_img.src() != url {
+        let src_changed = self.dom.single_img.src() != url;
+        if src_changed {
             self.dom.single_img.set_src(&url);
-        } else {
+        }
+        let ready = self.dom.single_img.complete() && self.dom.single_img.natural_width() > 0;
+        if !src_changed && ready {
             set_class(&self.dom.single_img, "loaded", true);
+        } else if src_changed || !self.dom.single_img.complete() {
+            let weak = self.self_ref.clone();
+            let image = self.dom.single_img.clone();
+            spawn_local(async move {
+                let _ = JsFuture::from(wait_image_loaded(&image)).await;
+                if !single_img_token_current(&weak, token) {
+                    return;
+                }
+                if !image.complete() || image.natural_width() == 0 {
+                    return;
+                }
+                let _ = JsFuture::from(image.decode()).await;
+                if !single_img_token_current(&weak, token) {
+                    return;
+                }
+                let Some(rc) = weak.upgrade() else {
+                    return;
+                };
+                if let Ok(mut app) = rc.try_borrow_mut() {
+                    if app.single_img_token != token {
+                        return;
+                    }
+                    app.on_single_image_loaded();
+                };
+            });
         }
         self.dom.single_viewport.set_scroll_top(0);
         self.dom.single_viewport.set_scroll_left(0);
@@ -479,10 +515,10 @@ impl ReaderApp {
     }
 
     pub fn cancel_spread_animation(&mut self) {
-        self.spread_token = self.spread_token.wrapping_add(1);
+        self.spread_anim_token = self.spread_anim_token.wrapping_add(1);
+        self.spread_animating = false;
         self.spread_timer = None;
         self.spread_busy = false;
-        self.pending_spread_steps = 0;
     }
 
     pub fn reset_spread_layers(&mut self) {
@@ -491,6 +527,7 @@ impl ReaderApp {
         for layer in &self.dom.spread_layers {
             layer.set_inner_html("");
             layer.set_class_name("spread-layer");
+            let _ = layer.style().remove_property("transition");
             set_hidden(layer, true);
         }
         self.spread_active = 0;
@@ -548,11 +585,7 @@ impl ReaderApp {
         self.preload_around();
     }
 
-    pub fn request_spread_step(&mut self, delta: i32) {
-        if self.spread_busy {
-            self.pending_spread_steps = (self.pending_spread_steps + delta).clamp(-4, 4);
-            return;
-        }
+    pub fn request_spread_step(&mut self, delta: i32, repeat: bool) {
         if self.spreads.is_empty() || self.dom.spread_layers.len() < 2 {
             return;
         }
@@ -570,6 +603,30 @@ impl ReaderApp {
         let Some(spread) = self.spreads.get(target).cloned() else {
             return;
         };
+        let now = anim_now_ms();
+        let can_animate = !self.spread_animating
+            && !self.spread_busy
+            && !repeat
+            && now - self.last_spread_nav_ms >= 220.0
+            && !prefers_reduced_motion();
+        self.last_spread_nav_ms = now;
+        let old_page = self.current_page;
+        self.spread_index = target;
+        self.current_page = spread.pages.first().copied().unwrap_or(0);
+        if old_page != self.current_page {
+            self.on_page_changed(old_page, self.current_page);
+        }
+        self.preload_around();
+        self.refresh_controls();
+        if !can_animate {
+            self.cancel_spread_animation();
+            self.render_spread();
+            return;
+        }
+        self.spread_anim_token = self.spread_anim_token.wrapping_add(1);
+        let token = self.spread_anim_token;
+        self.spread_animating = true;
+        self.spread_busy = true;
         let active = self.spread_active.min(1);
         let incoming = 1 - active;
         let content_shift = if self.direction == Direction::Rtl {
@@ -585,46 +642,49 @@ impl ReaderApp {
         incoming_layer.set_class_name(&format!("spread-layer offscreen-{start_side}"));
         set_hidden(&incoming_layer, false);
         let images = self.populate_spread_layer(&incoming_layer, &spread);
-
-        self.spread_token = self.spread_token.wrapping_add(1);
-        let token = self.spread_token;
-        self.spread_busy = true;
         self.spread_pending_target = target;
         self.spread_pending_delta = delta;
         self.spread_pending_incoming = incoming;
 
-        let Some(rc) = self.self_ref.upgrade() else {
-            self.spread_busy = false;
-            return;
-        };
+        let weak = self.self_ref.clone();
         spawn_local(async move {
             for image in images {
                 let _ = JsFuture::from(wait_image_loaded(&image)).await;
+                if !spread_token_current(&weak, token) {
+                    return;
+                }
                 if image.complete() && image.natural_width() > 0 {
                     let _ = JsFuture::from(image.decode()).await;
                 }
+                if !spread_token_current(&weak, token) {
+                    return;
+                }
             }
+            let Some(rc) = weak.upgrade() else {
+                return;
+            };
             if let Ok(mut app) = rc.try_borrow_mut() {
+                if app.spread_anim_token != token {
+                    return;
+                }
                 app.finish_spread_prepare(token);
-            }
+            };
         });
     }
 
     pub fn finish_spread_prepare(&mut self, token: u32) {
-        if token != self.spread_token {
+        if self.spread_anim_token != token {
             return;
         }
         if self.mode != Mode::Double || self.end_screen {
-            self.spread_busy = false;
-            self.pending_spread_steps = 0;
+            self.cancel_spread_animation();
             return;
         }
-        let target = self.spread_pending_target;
         let delta = self.spread_pending_delta;
         let incoming = self.spread_pending_incoming;
         let active = 1 - incoming;
-        if target >= self.spreads.len() || self.dom.spread_layers.len() < 2 {
-            self.spread_busy = false;
+        if self.spread_pending_target >= self.spreads.len() || self.dom.spread_layers.len() < 2 {
+            self.cancel_spread_animation();
             return;
         }
         let outgoing_layer = self.dom.spread_layers[active].clone();
@@ -637,39 +697,98 @@ impl ReaderApp {
         let start_side = if -content_shift > 0 { "right" } else { "left" };
         let end_side = if content_shift > 0 { "right" } else { "left" };
 
-        outgoing_layer.set_class_name("spread-layer center animated");
-        incoming_layer.set_class_name(&format!("spread-layer offscreen-{start_side} animated"));
+        outgoing_layer.set_class_name("spread-layer center");
+        incoming_layer.set_class_name(&format!("spread-layer offscreen-{start_side}"));
         let _ = outgoing_layer.offset_width();
         let _ = incoming_layer.offset_width();
+        let weak = self.self_ref.clone();
+        let outgoing_for_raf = outgoing_layer.clone();
+        let incoming_for_raf = incoming_layer.clone();
+        let callback = Closure::once_into_js(move || {
+            let Some(rc) = weak.upgrade() else {
+                return;
+            };
+            if let Ok(mut app) = rc.try_borrow_mut() {
+                if app.spread_anim_token != token {
+                    return;
+                }
+                app.start_spread_slide(token, &outgoing_for_raf, &incoming_for_raf, end_side);
+            };
+        });
+        let func: &js_sys::Function = callback.unchecked_ref();
+        let _ = dom::window().request_animation_frame(func);
+    }
+
+    pub fn start_spread_slide(
+        &mut self,
+        token: u32,
+        outgoing_layer: &HtmlElement,
+        incoming_layer: &HtmlElement,
+        end_side: &str,
+    ) {
+        if self.spread_anim_token != token || self.mode != Mode::Double {
+            return;
+        }
+        let weak = self.self_ref.clone();
+        let animated = incoming_layer.clone();
+        self.spread_listeners.push(
+            incoming_layer,
+            "transitionend",
+            move |ev: web_sys::TransitionEvent| {
+                if ev.property_name() != "transform" {
+                    return;
+                }
+                let target_matches = ev
+                    .target()
+                    .and_then(|target| target.dyn_into::<web_sys::Node>().ok())
+                    .map(|node| {
+                        let expected: &web_sys::Node = animated.unchecked_ref();
+                        node.is_same_node(Some(expected))
+                    })
+                    .unwrap_or(false);
+                if !target_matches {
+                    return;
+                }
+                let Some(rc) = weak.upgrade() else {
+                    return;
+                };
+                if let Ok(mut app) = rc.try_borrow_mut() {
+                    if app.spread_anim_token != token {
+                        return;
+                    }
+                    app.schedule_spread_complete_after(token, 0);
+                };
+            },
+        );
         outgoing_layer.set_class_name(&format!("spread-layer offscreen-{end_side} animated"));
         incoming_layer.set_class_name("spread-layer center animated");
-
-        let old_page = self.current_page;
-        self.spread_index = target;
-        self.current_page = self.spreads[target].pages.first().copied().unwrap_or(0);
-        self.preload_around();
-        if old_page != self.current_page {
-            self.on_page_changed(old_page, self.current_page);
-        }
-        self.refresh_controls();
         self.schedule_spread_complete(token);
     }
 
     pub fn schedule_spread_complete(&mut self, token: u32) {
+        self.schedule_spread_complete_after(token, 370);
+    }
+
+    pub fn schedule_spread_complete_after(&mut self, token: u32, delay_ms: i32) {
         let weak = self.self_ref.clone();
-        self.spread_timer = dom::TimeoutGuard::new(370, move || {
-            if let Some(rc) = weak.upgrade() {
-                if let Ok(mut app) = rc.try_borrow_mut() {
-                    app.complete_spread_slide(token);
+        self.spread_timer = dom::TimeoutGuard::new(delay_ms, move || {
+            let Some(rc) = weak.upgrade() else {
+                return;
+            };
+            if let Ok(mut app) = rc.try_borrow_mut() {
+                if app.spread_anim_token != token {
+                    return;
                 }
-            }
+                app.complete_spread_slide(token);
+            };
         });
     }
 
     pub fn complete_spread_slide(&mut self, token: u32) {
-        if token != self.spread_token || self.mode != Mode::Double {
+        if self.spread_anim_token != token || !self.spread_animating || self.mode != Mode::Double {
             return;
         }
+        self.spread_animating = false;
         let incoming = self.spread_pending_incoming;
         let outgoing = 1 - incoming;
         if self.dom.spread_layers.len() >= 2 {
@@ -684,11 +803,6 @@ impl ReaderApp {
         }
         self.spread_listeners.clear();
         self.spread_busy = false;
-        if self.pending_spread_steps != 0 && !self.end_screen {
-            let step = self.pending_spread_steps.signum();
-            self.pending_spread_steps -= step;
-            self.step_logical(step);
-        }
     }
 
     pub fn preload_around(&mut self) {
@@ -847,6 +961,42 @@ fn wait_image_loaded(image: &HtmlImageElement) -> js_sys::Promise {
         let _ = img.add_event_listener_with_callback("load", on_load.unchecked_ref());
         let _ = img.add_event_listener_with_callback("error", on_error.unchecked_ref());
     })
+}
+
+fn prefers_reduced_motion() -> bool {
+    dom::window()
+        .match_media("(prefers-reduced-motion: reduce)")
+        .ok()
+        .flatten()
+        .map(|query| query.matches())
+        .unwrap_or(false)
+}
+
+fn anim_now_ms() -> f64 {
+    dom::window()
+        .performance()
+        .map(|perf| perf.now())
+        .unwrap_or(0.0)
+}
+
+fn spread_token_current(weak: &Weak<RefCell<ReaderApp>>, token: u32) -> bool {
+    weak.upgrade()
+        .and_then(|rc| {
+            rc.try_borrow()
+                .ok()
+                .map(|app| app.spread_anim_token == token)
+        })
+        .unwrap_or(false)
+}
+
+fn single_img_token_current(weak: &Weak<RefCell<ReaderApp>>, token: u32) -> bool {
+    weak.upgrade()
+        .and_then(|rc| {
+            rc.try_borrow()
+                .ok()
+                .map(|app| app.single_img_token == token)
+        })
+        .unwrap_or(false)
 }
 
 pub fn compute_spreads(pages: &[Page], cover_alone: bool) -> Vec<Spread> {

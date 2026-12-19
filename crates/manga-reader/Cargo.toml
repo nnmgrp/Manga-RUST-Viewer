@@ -21,6 +21,7 @@ custom-elements = "0.2"
 version = "0.3"
 features = [
   "Window",
+  "Performance",
   "Document",
   "Element",
   "HtmlElement",
@@ -38,6 +39,8 @@ features = [
   "MouseEvent",
   "PointerEvent",
   "KeyboardEvent",
+  "TransitionEvent",
+  "MediaQueryList",
   "WheelEvent",
   "FocusOptions",
   "HtmlInputElement",

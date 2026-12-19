@@ -482,6 +482,8 @@ pub struct DomRefs {
     pub reset_appearance_btn: HtmlElement,
     pub feed_width_section: HtmlElement,
     pub feed_width_opts: Vec<(FeedWidth, HtmlElement)>,
+    pub cover_alone_section: HtmlElement,
+    pub cover_alone_opts: Vec<(bool, HtmlElement)>,
     pub theme_opts: Vec<(Theme, HtmlElement)>,
     pub chrome_opts: Vec<(ChromeMode, HtmlElement)>,
     pub layout_opts: Vec<(CommentsLayout, HtmlElement)>,
@@ -599,11 +601,13 @@ pub struct ReaderApp {
     pub double_entry_page: usize,
     pub spread_active: usize,
     pub spread_busy: bool,
-    pub spread_token: u32,
-    pub pending_spread_steps: i32,
+    pub spread_anim_token: u32,
+    pub spread_animating: bool,
+    pub last_spread_nav_ms: f64,
     pub spread_pending_target: usize,
     pub spread_pending_delta: i32,
     pub spread_pending_incoming: usize,
+    pub single_img_token: u32,
     /// Слушатели уровня приложения: живут до detach_listeners().
     pub listeners: ListenerSet,
     /// Слушатели, привязанные к перерисовке конкретных блоков UI.
@@ -644,6 +648,7 @@ pub struct ReaderApp {
     pub stage_bg_alpha: u8,
     pub page_brightness: u8,
     pub feed_width: FeedWidth,
+    pub cover_alone: bool,
     pub feed_pages: Vec<FeedPage>,
     pub feed_current: usize,
     pub feed_raf_pending: bool,
@@ -834,11 +839,13 @@ impl ReaderApp {
             double_entry_page: 0,
             spread_active: 0,
             spread_busy: false,
-            spread_token: 0,
-            pending_spread_steps: 0,
+            spread_anim_token: 0,
+            spread_animating: false,
+            last_spread_nav_ms: 0.0,
             spread_pending_target: 0,
             spread_pending_delta: 0,
             spread_pending_incoming: 1,
+            single_img_token: 0,
             listeners: ListenerSet::default(),
             comments_listeners: ListenerSet::default(),
             chapters_listeners: ListenerSet::default(),
@@ -875,6 +882,7 @@ impl ReaderApp {
             stage_bg_alpha,
             page_brightness,
             feed_width,
+            cover_alone: true,
             feed_pages: Vec::new(),
             feed_current: 0,
             feed_raf_pending: false,
@@ -1576,6 +1584,13 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
                   <button type="button" class="seg-btn" data-feed-w="full">100%</button>
                 </div>
               </div>
+              <div class="sp-section sp-cover-alone" hidden>
+                <div class="sp-label">Обложка отдельно</div>
+                <div class="seg sp-seg cover-alone-options">
+                  <button type="button" class="seg-btn" data-cover-alone="yes">Да</button>
+                  <button type="button" class="seg-btn" data-cover-alone="no">Нет</button>
+                </div>
+              </div>
               <div class="sp-note">Настройки сохраняются в этом браузере.</div>
             </div>
             <div class="sp-appearance" hidden>
@@ -1794,6 +1809,11 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
             qs::<HtmlElement>(root, "[data-feed-w=\"full\"]"),
         ),
     ];
+    let cover_alone_section = qs::<HtmlElement>(root, ".sp-cover-alone");
+    let cover_alone_opts = vec![
+        (true, qs::<HtmlElement>(root, "[data-cover-alone=\"yes\"]")),
+        (false, qs::<HtmlElement>(root, "[data-cover-alone=\"no\"]")),
+    ];
     let theme_opts = vec![
         (
             Theme::Auto,
@@ -1942,6 +1962,8 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
         reset_appearance_btn,
         feed_width_section,
         feed_width_opts,
+        cover_alone_section,
+        cover_alone_opts,
         theme_opts,
         chrome_opts,
         layout_opts,
@@ -2055,6 +2077,16 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
         let rc = rc.clone();
         listeners.push(&btn, "click", move |_ev: web_sys::MouseEvent| {
             rc.borrow_mut().set_feed_width_user(width);
+        });
+    }
+    let cover_alone_opts = {
+        let app = rc.borrow();
+        app.dom.cover_alone_opts.clone()
+    };
+    for (alone, btn) in cover_alone_opts {
+        let rc = rc.clone();
+        listeners.push(&btn, "click", move |_ev: web_sys::MouseEvent| {
+            rc.borrow_mut().set_cover_alone_user(alone);
         });
     }
     for preset in sp_presets {
@@ -2523,12 +2555,6 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
             app.reload();
             drop(app);
             start_manifest_load(&rc);
-        });
-    }
-    {
-        let rc = rc.clone();
-        listeners.push(&refs.single_img, "load", move |_ev: web_sys::Event| {
-            rc.borrow_mut().on_single_image_loaded();
         });
     }
     {
