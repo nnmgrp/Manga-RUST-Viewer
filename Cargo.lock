@@ -37,7 +37,7 @@ dependencies = [
 
 [[package]]
 name = "demo-server"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "embed-loader"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "futures-core"
@@ -90,7 +90,7 @@ dependencies = [
 
 [[package]]
 name = "manga-reader"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "console_error_panic_hook",
  "custom-elements",

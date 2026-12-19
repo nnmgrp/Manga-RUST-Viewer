@@ -203,6 +203,8 @@ impl ReaderApp {
         self.comments_url = comments_url;
         self.comments_api = comments_api;
         self.comments_sending = false;
+        self.comments_next_cursor = None;
+        self.comments_loading_more = false;
         self.comments_liking.clear();
         self.can_moderate = false;
         self.open_comment_menu = None;

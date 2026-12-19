@@ -193,7 +193,6 @@ pub struct CommentsApiPage {
 pub struct CommentsApiData {
     #[serde(default)]
     pub items: Vec<Comment>,
-    #[allow(dead_code)]
     #[serde(default)]
     pub next_cursor: Option<String>,
     #[serde(default)]

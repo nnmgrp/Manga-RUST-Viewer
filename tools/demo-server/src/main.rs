@@ -541,11 +541,23 @@ fn handle_api(
                 .collect();
             drop(store);
             items.sort_by_key(|c| !(c.pinned && !c.deleted && !c.hidden));
+            let offset = query_param(raw_target, "cursor")
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(0);
+            let limit = query_param(raw_target, "limit")
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(3)
+                .clamp(1, 50);
+            let total = items.len();
+            let start = offset.min(total);
+            let end = start.saturating_add(limit).min(total);
+            let page_items = items[start..end].to_vec();
+            let next_cursor = (end < total).then(|| end.to_string());
             let payload = serde_json::json!({
                 "ok": true,
                 "data": {
-                    "items": items,
-                    "nextCursor": null,
+                    "items": page_items,
+                    "nextCursor": next_cursor,
                     "canModerate": user.can_moderate
                 }
             });
@@ -962,6 +974,17 @@ fn handle_api(
         ),
     }
     .map(|_| true)
+}
+
+fn query_param(raw_target: &str, key: &str) -> Option<String> {
+    let query = raw_target.split_once('?')?.1;
+    for pair in query.split('&') {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        if k == key {
+            return percent_decode(&v.replace('+', " "));
+        }
+    }
+    None
 }
 
 fn percent_decode(input: &str) -> Option<String> {

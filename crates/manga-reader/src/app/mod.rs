@@ -353,6 +353,10 @@ pub struct ReaderApp {
     pub my_author_id: Option<String>,
     /// Идёт ли сейчас отправка (защита от двойного POST).
     pub comments_sending: bool,
+    /// Курсор следующей страницы комментариев API (`data.nextCursor`).
+    pub comments_next_cursor: Option<String>,
+    /// Идёт ли дозагрузка следующей страницы комментариев.
+    pub comments_loading_more: bool,
     /// id комментариев, для которых лайк сейчас выполняется
     /// (защита от двойного клика).
     pub comments_liking: HashSet<String>,
@@ -558,6 +562,8 @@ impl ReaderApp {
             comments_token,
             my_author_id,
             comments_sending: false,
+            comments_next_cursor: None,
+            comments_loading_more: false,
             comments_liking: HashSet::new(),
             host_comments_api,
             comments_req_token: 0,
@@ -803,6 +809,8 @@ impl ReaderApp {
                     self.can_moderate = false;
                     self.open_comment_menu = None;
                     self.confirm_comment_action = None;
+                    self.comments_next_cursor = None;
+                    self.comments_loading_more = false;
                     if self.manifest.is_some()
                         && self.comments_enabled
                         && self.comments_api.is_some()
@@ -862,6 +870,8 @@ impl ReaderApp {
         self.comments = CommentsData::default();
         self.comments_loaded = false;
         self.comments_loading = false;
+        self.comments_next_cursor = None;
+        self.comments_loading_more = false;
         self.comments_error = None;
         self.comments_url = None;
         self.comments_req_token = self.comments_req_token.wrapping_add(1);
@@ -2213,6 +2223,8 @@ fn spawn_comments_load(rc: &Rc<RefCell<ReaderApp>>, api: String) {
         };
         app.comments_req_token = app.comments_req_token.wrapping_add(1);
         app.comments_loading = true;
+        app.comments_loading_more = false;
+        app.comments_next_cursor = None;
         app.comments_error = None;
         app.comments_sending = false;
         app.comments_liking.clear();
@@ -2229,18 +2241,20 @@ fn spawn_comments_load(rc: &Rc<RefCell<ReaderApp>>, api: String) {
     };
     let rc_inner = rc.clone();
     spawn_local(async move {
-        let result = load_comments_api(&rc_inner, &api, comments_token).await;
+        let result = load_comments_api(&rc_inner, &api, comments_token, None).await;
         if let Ok(mut app) = rc_inner.try_borrow_mut() {
             if app.load_token != load_token || app.comments_req_token != req_token {
                 return;
             }
             match result {
-                Ok((data, can_moderate)) => {
-                    app.can_moderate = can_moderate;
-                    app.apply_comments(Ok(data));
+                Ok(loaded) => {
+                    app.can_moderate = loaded.can_moderate;
+                    app.comments_next_cursor = loaded.next_cursor;
+                    app.apply_comments(Ok(loaded.data));
                 }
                 Err(err) => {
                     app.can_moderate = false;
+                    app.comments_next_cursor = None;
                     app.apply_comments(Err(err));
                 }
             }

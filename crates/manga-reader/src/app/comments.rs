@@ -438,6 +438,8 @@ impl ReaderApp {
         self.open_comment_menu = None;
         self.confirm_comment_action = None;
         self.comments_loading = false;
+        self.comments_next_cursor = None;
+        self.comments_loading_more = false;
         self.comments_loaded = true;
         self.comments_error = None;
         if self.comments_open && self.mode != Mode::Double {
@@ -449,6 +451,10 @@ impl ReaderApp {
 
     pub fn apply_comments(&mut self, result: Result<CommentsData, String>) {
         self.comments_loading = false;
+        self.comments_loading_more = false;
+        if self.comments_api.is_none() || result.is_err() {
+            self.comments_next_cursor = None;
+        }
         self.comments_loaded = true;
         self.open_comment_menu = None;
         self.confirm_comment_action = None;
@@ -531,10 +537,13 @@ impl ReaderApp {
             let _ = err;
             ("0".to_string(), "Комментарии недоступны".to_string())
         } else if self.effective_comments_tab() == CommentsTab::Chapter {
-            (
-                self.comments.chapter.len().to_string(),
-                "Комментарии к главе".to_string(),
-            )
+            let count = self.comments.chapter.len();
+            let total = if self.comments_api.is_some() && self.comments_next_cursor.is_some() {
+                format!("{count}+")
+            } else {
+                count.to_string()
+            };
+            (total, "Комментарии к главе".to_string())
         } else {
             (
                 self.comments
@@ -1380,6 +1389,30 @@ impl ReaderApp {
             let _ = card.append_child(&body);
             let _ = self.dom.cp_list.append_child(&card);
         }
+
+        if self.effective_comments_tab() == CommentsTab::Chapter
+            && api_base.is_some()
+            && self.comments_next_cursor.is_some()
+        {
+            let more_btn = button("cp-load-more");
+            if self.comments_loading_more {
+                set_text(&more_btn, "Загрузка…");
+                let _ = more_btn.set_attribute("disabled", "");
+            } else {
+                set_text(&more_btn, "Показать ещё");
+            }
+            if let Some(rc) = &rc_opt {
+                let rc = rc.clone();
+                self.comments_listeners.push(
+                    &more_btn,
+                    "click",
+                    move |_ev: web_sys::MouseEvent| {
+                        spawn_comments_load_more(&rc);
+                    },
+                );
+            }
+            let _ = self.dom.cp_list.append_child(&more_btn);
+        }
     }
 }
 
@@ -1403,13 +1436,20 @@ fn api_base_and_token(rc: &Rc<RefCell<ReaderApp>>) -> Result<(String, Option<Str
     Ok((api, app.comments_token.clone()))
 }
 
-/// Загрузить комментарии через API (вариант 3).
+pub(crate) struct CommentsApiLoaded {
+    pub data: CommentsData,
+    pub next_cursor: Option<String>,
+    pub can_moderate: bool,
+}
+
+/// Загрузить страницу комментариев через API.
 /// Контракт: GET {base}?chapter={chapterId}&cursor=… → {ok, data:{items, nextCursor, canModerate?}}.
 pub(crate) async fn load_comments_api(
     rc: &Rc<RefCell<ReaderApp>>,
     api_base: &str,
     token: Option<String>,
-) -> Result<(CommentsData, bool), String> {
+    cursor: Option<&str>,
+) -> Result<CommentsApiLoaded, String> {
     let chapter_id = {
         let app = rc
             .try_borrow()
@@ -1419,12 +1459,12 @@ pub(crate) async fn load_comments_api(
             .and_then(|m| (!m.id.is_empty()).then(|| m.id.clone()))
             .unwrap_or_default()
     };
-    let url = build_comments_list_url(api_base, &chapter_id);
+    let url = build_comments_list_url(api_base, &chapter_id, cursor);
     let text = api_request(&url, "GET", token.as_deref(), None).await?;
     parse_api_page(&text)
 }
 
-fn parse_api_page(text: &str) -> Result<(CommentsData, bool), String> {
+fn parse_api_page(text: &str) -> Result<CommentsApiLoaded, String> {
     let page: CommentsApiPage = serde_json::from_str(text)
         .map_err(|e| format!("Ошибка JSON ответа API комментариев: {e}"))?;
     if !page.ok {
@@ -1435,7 +1475,74 @@ fn parse_api_page(text: &str) -> Result<(CommentsData, bool), String> {
     }
     let mut data = CommentsData::default();
     data.chapter.extend(page.data.items);
-    Ok((data, page.data.can_moderate))
+    let next_cursor = page
+        .data
+        .next_cursor
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    Ok(CommentsApiLoaded {
+        data,
+        next_cursor,
+        can_moderate: page.data.can_moderate,
+    })
+}
+
+fn spawn_comments_load_more(rc: &Rc<RefCell<ReaderApp>>) {
+    let (api, cursor, token, load_token, req_token) = {
+        let Ok(mut app) = rc.try_borrow_mut() else {
+            return;
+        };
+        if app.comments_loading || app.comments_loading_more {
+            return;
+        }
+        let Some(api) = app.comments_api.clone() else {
+            return;
+        };
+        let Some(cursor) = app.comments_next_cursor.clone() else {
+            return;
+        };
+        app.comments_loading_more = true;
+        app.rerender_comments_preserve_scroll();
+        (
+            api,
+            cursor,
+            app.comments_token.clone(),
+            app.load_token,
+            app.comments_req_token,
+        )
+    };
+    let rc_inner = rc.clone();
+    spawn_local(async move {
+        let result = load_comments_api(&rc_inner, &api, token, Some(&cursor)).await;
+        if let Ok(mut app) = rc_inner.try_borrow_mut() {
+            if app.load_token != load_token || app.comments_req_token != req_token {
+                return;
+            }
+            app.comments_loading_more = false;
+            match result {
+                Ok(loaded) => {
+                    app.can_moderate = loaded.can_moderate;
+                    // Защита от зацикливания, если сервер вернул тот же самый курсор.
+                    app.comments_next_cursor = loaded.next_cursor.filter(|next| next != &cursor);
+                    for item in loaded.data.chapter {
+                        let duplicate = !item.id.is_empty()
+                            && app.comments.chapter.iter().any(|c| c.id == item.id);
+                        if !duplicate {
+                            app.comments.chapter.push(item);
+                        }
+                    }
+                    app.sort_chapter_comments();
+                    app.rerender_comments_preserve_scroll();
+                    app.refresh_comments_ui();
+                }
+                Err(err) => {
+                    // Курсор сохраняем, чтобы пользователь мог повторить попытку.
+                    app.rerender_comments_preserve_scroll();
+                    app.show_toast(&format!("Не удалось загрузить ещё: {err}"));
+                }
+            }
+        }
+    });
 }
 
 #[derive(serde::Deserialize)]
@@ -1455,23 +1562,24 @@ fn encode_segment(value: &str) -> String {
     String::from(js_sys::encode_uri_component(value))
 }
 
-fn build_comments_list_url(api_base: &str, chapter_id: &str) -> String {
-    if chapter_id.is_empty() {
-        return api_base.to_string();
-    }
+fn build_comments_list_url(api_base: &str, chapter_id: &str, cursor: Option<&str>) -> String {
     let (base_and_query, fragment) = match api_base.split_once('#') {
         Some((b, f)) => (b, Some(f)),
         None => (api_base, None),
     };
-    let sep = if base_and_query.contains('?') {
-        '&'
-    } else {
-        '?'
-    };
-    let mut out = format!(
-        "{base_and_query}{sep}chapter={}",
-        encode_segment(chapter_id)
-    );
+    let mut out = base_and_query.to_string();
+    let mut has_query = out.contains('?');
+    if !chapter_id.is_empty() {
+        out.push(if has_query { '&' } else { '?' });
+        has_query = true;
+        out.push_str("chapter=");
+        out.push_str(&encode_segment(chapter_id));
+    }
+    if let Some(cur) = cursor.map(str::trim).filter(|s| !s.is_empty()) {
+        out.push(if has_query { '&' } else { '?' });
+        out.push_str("cursor=");
+        out.push_str(&encode_segment(cur));
+    }
     if let Some(f) = fragment {
         out.push('#');
         out.push_str(f);
