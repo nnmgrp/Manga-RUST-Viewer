@@ -2075,8 +2075,6 @@ a {
   overflow: hidden;
   border-left: 1px solid var(--border);
   background: var(--panel);
-  padding-top: 0;
-  transition: padding-top 0.7s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .mr-app.has-stage-bg .comments-panel {
@@ -2100,19 +2098,30 @@ a {
 .mr-app.comments-open.layout-pinned:not(.mode-double) .comments-panel {
   grid-column: 2;
   grid-row: 1;
-  height: 100%;
+  align-self: stretch;
+  box-sizing: border-box;
+  height: auto;
+  margin-top: 12px;
+  margin-right: 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 18px;
+  box-shadow: var(--shadow-lg);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transition: margin-top 0.7s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .mr-app.chrome-overlay:not(.chrome-hidden).comments-open.layout-pinned:not(.mode-double)
   .comments-panel {
-  padding-top: var(--chrome-h);
-  transition: padding-top 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  margin-top: calc(var(--chrome-h) + 12px);
+  transition: margin-top 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .mr-app.chrome-overlay.chrome-hidden.comments-open.layout-pinned:not(.mode-double)
   .comments-panel {
-  padding-top: 0;
-  transition: padding-top 0.7s cubic-bezier(0.4, 0, 0.2, 1);
+  margin-top: 12px;
+  transition: margin-top 0.7s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .mr-app.comments-open.layout-floating:not(.mode-double) .comments-panel {
@@ -2248,7 +2257,6 @@ a {
   overflow: visible;
   border: 0;
   border-top: 1px solid var(--border);
-  border-radius: 0;
   background: var(--panel);
   box-shadow: none;
   -webkit-backdrop-filter: none;
@@ -2290,19 +2298,30 @@ a {
   .mr-app.comments-open.layout-auto:not(.mode-double) .comments-panel {
     grid-column: 2;
     grid-row: 1;
-    height: 100%;
+    align-self: stretch;
+    box-sizing: border-box;
+    height: auto;
+    margin-top: 12px;
+    margin-right: 12px;
+    margin-bottom: 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: 18px;
+    box-shadow: var(--shadow-lg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    transition: margin-top 0.7s cubic-bezier(0.4, 0, 0.2, 1);
   }
 
   .mr-app.chrome-overlay:not(.chrome-hidden).comments-open.layout-auto:not(.mode-double)
     .comments-panel {
-    padding-top: var(--chrome-h);
-    transition: padding-top 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    margin-top: calc(var(--chrome-h) + 12px);
+    transition: margin-top 0.28s cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .mr-app.chrome-overlay.chrome-hidden.comments-open.layout-auto:not(.mode-double)
     .comments-panel {
-    padding-top: 0;
-    transition: padding-top 0.7s cubic-bezier(0.4, 0, 0.2, 1);
+    margin-top: 12px;
+    transition: margin-top 0.7s cubic-bezier(0.4, 0, 0.2, 1);
   }
 }
 
@@ -2338,6 +2357,23 @@ a {
     top: 12px;
     transition: top 0.7s cubic-bezier(0.4, 0, 0.2, 1);
   }
+}
+
+@keyframes comments-card-in {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.mr-app.comments-open.layout-pinned:not(.mode-double) .comments-panel,
+.mr-app.comments-open.layout-floating:not(.mode-double) .comments-panel,
+.mr-app.comments-open.layout-auto:not(.mode-double) .comments-panel {
+  animation: comments-card-in 0.2s ease-out;
 }
 
 .cp-head {
@@ -3017,6 +3053,7 @@ a {
     grid-row: 2 !important;
     width: auto !important;
     height: auto !important;
+    margin: 0 !important;
     border: 0 !important;
     border-top: 1px solid var(--border) !important;
     border-radius: 18px 18px 0 0 !important;
@@ -3139,6 +3176,7 @@ a {
   .progress-track,
   .mr-app::before {
     transition: none !important;
+    animation: none !important;
   }
 
   .chapters-sheet,

@@ -2,6 +2,8 @@ use super::*;
 use crate::app::render::compute_spreads;
 use crate::dom::set_class;
 
+const COMMENTS_EDGE_TRIGGER_PX: f64 = 18.0;
+
 impl ReaderApp {
     pub fn container_width(&self) -> i32 {
         let width = self.host.client_width();
@@ -731,15 +733,15 @@ impl ReaderApp {
         if !self.is_chrome_overlay() || ev.pointer_type() == "touch" {
             return;
         }
-        if event_path_inside(ev, ".comments-panel") {
+        let app_top = self.dom.app.get_bounding_client_rect().top();
+        let rel_y = ev.client_y() as f64 - app_top;
+        if rel_y > COMMENTS_EDGE_TRIGGER_PX && event_path_inside(ev, ".comments-panel") {
             if self.chrome_pointer_in_zone {
                 self.chrome_pointer_in_zone = false;
                 self.schedule_chrome_hide_delay(CHROME_HIDE_DELAY_MS);
             }
             return;
         }
-        let app_top = self.dom.app.get_bounding_client_rect().top();
-        let rel_y = ev.client_y() as f64 - app_top;
         let in_top_ui = event_path_inside(ev, ".mr-top");
 
         if in_top_ui || rel_y <= CHROME_REVEAL_PX {
