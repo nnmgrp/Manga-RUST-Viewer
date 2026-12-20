@@ -146,6 +146,12 @@ impl ReaderApp {
 
     pub fn toggle_comments(&mut self) {
         if self.mode == Mode::Double {
+            if self.is_tablet_landscape() && self.comments_enabled {
+                self.double_paused_for_comments = true;
+                self.comments_open = false;
+                self.switch_mode(Mode::Single, true);
+                self.set_comments_open_user(true);
+            }
             return;
         }
         if !self.is_flow_layout() {
@@ -205,6 +211,12 @@ impl ReaderApp {
         self.refresh_shell_classes();
         self.persist();
         self.refresh_controls();
+        if self.double_paused_for_comments {
+            self.double_paused_for_comments = false;
+            if self.mode == Mode::Single && self.should_auto_spread() {
+                self.switch_mode(Mode::Double, true);
+            }
+        }
     }
 
     pub fn set_comments_open_user(&mut self, open: bool) {
@@ -227,6 +239,12 @@ impl ReaderApp {
                     self.process_feed_scroll();
                 }
                 self.refresh_controls();
+                if self.double_paused_for_comments {
+                    self.double_paused_for_comments = false;
+                    if self.mode == Mode::Single && self.should_auto_spread() {
+                        self.switch_mode(Mode::Double, true);
+                    }
+                }
                 return;
             }
             self.comments_open = true;

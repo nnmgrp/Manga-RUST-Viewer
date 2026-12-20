@@ -17,7 +17,7 @@ impl ReaderApp {
     pub fn is_sheet_layout(&self) -> bool {
         self.mode != Mode::Double
             && self.comments_layout != CommentsLayout::Bottom
-            && self.is_narrow()
+            && (self.is_narrow() || self.is_touch_portrait())
     }
 
     pub fn update_flow_metrics(&self) {
@@ -72,6 +72,9 @@ impl ReaderApp {
         }
         if self.is_phone_touch() {
             cls.push_str(" is-phone");
+        }
+        if self.is_touch_portrait() {
+            cls.push_str(" is-touch-portrait");
         }
         if self.is_tablet_landscape() {
             cls.push_str(" is-tablet-landscape");
@@ -211,7 +214,7 @@ impl ReaderApp {
     }
 
     pub fn effective_fit(&self) -> Fit {
-        if self.is_phone_touch() {
+        if self.is_touch_portrait() {
             Fit::Height
         } else {
             self.fit

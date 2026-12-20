@@ -725,7 +725,7 @@ textarea,
 
 .mode-feed .fit-seg,
 .mode-double .fit-seg,
-.mode-double .comments-toggle {
+.mr-app.mode-double:not(.is-tablet-landscape) .comments-toggle {
   display: none;
 }
 
@@ -1917,7 +1917,7 @@ textarea,
   box-shadow: none;
 }
 
-.mr-app.is-phone .fit-seg {
+.mr-app.is-touch-portrait .fit-seg {
   display: none;
 }
 
@@ -2661,6 +2661,11 @@ textarea,
 
 .mr-app.comments-open.layout-sheet:not(.mode-double) .cp-compose {
   padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+}
+
+.mr-app.is-touch-portrait:not(.is-phone).comments-open.layout-sheet:not(.mode-double)
+  .comments-panel {
+  max-height: min(56dvh, calc(100% - 64px));
 }
 
 .mr-app.comments-open.layout-pinned:not(.mode-double) .comments-panel,

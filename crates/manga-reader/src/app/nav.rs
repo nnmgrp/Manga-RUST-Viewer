@@ -85,7 +85,11 @@ impl ReaderApp {
     }
 
     pub fn should_auto_spread(&self) -> bool {
-        if !self.is_touch_ui() || !self.auto_tablet_spread || !self.can_use_double() {
+        if !self.is_touch_ui()
+            || !self.auto_tablet_spread
+            || self.double_paused_for_comments
+            || !self.can_use_double()
+        {
             return false;
         }
         let (width, height) = self.container_size();
@@ -94,6 +98,14 @@ impl ReaderApp {
 
     pub fn is_phone_touch(&self) -> bool {
         self.is_touch_ui() && !self.can_use_double()
+    }
+
+    pub fn is_touch_portrait(&self) -> bool {
+        if !self.is_touch_ui() {
+            return false;
+        }
+        let (width, height) = self.container_size();
+        !self.can_use_double() || height >= width
     }
 
     pub fn is_tablet_landscape(&self) -> bool {
@@ -242,6 +254,9 @@ impl ReaderApp {
     }
 
     pub fn sync_tablet_auto_spread(&mut self) -> bool {
+        if !self.is_tablet_landscape() {
+            self.double_paused_for_comments = false;
+        }
         if self.manifest.is_none() {
             if self.mode == Mode::Double && !self.can_use_double() {
                 self.mode = Mode::Single;
@@ -273,6 +288,7 @@ impl ReaderApp {
 
     pub fn set_mode_user(&mut self, mode: Mode) {
         self.explicit_mode = Some(mode);
+        self.double_paused_for_comments = false;
         let effective = if self.is_touch_ui() && mode == Mode::Single && self.should_auto_spread() {
             Mode::Double
         } else {
@@ -967,7 +983,7 @@ impl ReaderApp {
             self.touch_multi = true;
             self.touch_state = None;
             self.pan_active = false;
-            if self.is_phone_touch()
+            if self.is_touch_portrait()
                 && self.mode == Mode::Single
                 && !self.is_flow_layout()
                 && !self.end_screen
@@ -1007,7 +1023,7 @@ impl ReaderApp {
         };
         let tx = touch.client_x() as f64;
         let ty = touch.client_y() as f64;
-        if self.is_phone_touch()
+        if self.is_touch_portrait()
             && self.mode == Mode::Single
             && !self.is_flow_layout()
             && self.zoom_scale > 1.01
@@ -1033,7 +1049,7 @@ impl ReaderApp {
             self.touch_multi = true;
             self.touch_state = None;
             self.pan_active = false;
-            if self.is_phone_touch()
+            if self.is_touch_portrait()
                 && self.mode == Mode::Single
                 && !self.is_flow_layout()
                 && !self.end_screen
@@ -1105,7 +1121,7 @@ impl ReaderApp {
         };
         let cx = touch.client_x() as f64;
         let cy = touch.client_y() as f64;
-        if self.is_phone_touch()
+        if self.is_touch_portrait()
             && self.mode == Mode::Single
             && !self.is_flow_layout()
             && self.zoom_scale > 1.01
@@ -1199,7 +1215,7 @@ impl ReaderApp {
         let end_x = touch.client_x() as f64;
         let end_y = touch.client_y() as f64;
         let prev_hidden = self.chrome_hidden;
-        if self.is_phone_touch()
+        if self.is_touch_portrait()
             && self.mode == Mode::Single
             && !self.is_flow_layout()
             && self.zoom_scale > 1.01
@@ -1866,7 +1882,7 @@ impl ReaderApp {
             let eff_fit = self.effective_fit();
             self.active_single_viewport()
                 .set_class_name(&format!("single-viewport {}", eff_fit.css()));
-            if !self.is_phone_touch() {
+            if !self.is_touch_portrait() {
                 self.reset_zoom();
             } else if self.zoom_scale > 1.01 {
                 self.clamp_zoom_translation();
