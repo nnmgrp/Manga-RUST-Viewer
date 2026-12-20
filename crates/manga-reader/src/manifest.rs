@@ -256,3 +256,70 @@ pub fn manifest_to_absolute(manifest_url: &str) -> String {
         .unwrap_or_else(|| "http://localhost/".to_string());
     absolutize(&href, manifest_url)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn comments_api_page_supports_legacy_and_page_scoped_responses() {
+        let legacy = r#"{
+            "ok": true,
+            "data": {
+                "items": [{ "id": "1", "author": "alice", "text": "hi" }],
+                "nextCursor": "0:1"
+            }
+        }"#;
+        let parsed: CommentsApiPage = serde_json::from_str(legacy).expect("parse legacy api page");
+        assert!(parsed.ok);
+        assert_eq!(parsed.data.supports_pages, None);
+        assert_eq!(parsed.data.page_counts, None);
+        assert_eq!(parsed.data.chapter_count, None);
+        assert_eq!(parsed.data.items.len(), 1);
+        assert_eq!(parsed.data.items[0].page, None);
+
+        let modern = r#"{
+            "ok": true,
+            "data": {
+                "items": [{ "id": "2", "author": "bob", "text": "p2", "page": 2 }],
+                "nextCursor": null,
+                "supportsPages": true,
+                "pageCounts": { "1": 3, "2": 1 },
+                "chapterCount": 4
+            }
+        }"#;
+        let parsed_modern: CommentsApiPage =
+            serde_json::from_str(modern).expect("parse modern api page");
+        assert_eq!(parsed_modern.data.supports_pages, Some(true));
+        assert_eq!(parsed_modern.data.chapter_count, Some(4));
+        assert_eq!(
+            parsed_modern
+                .data
+                .page_counts
+                .as_ref()
+                .and_then(|m| m.get("2"))
+                .copied(),
+            Some(1)
+        );
+        assert_eq!(parsed_modern.data.items[0].page, Some(2));
+    }
+
+    #[test]
+    fn manifest_and_page_is_wide_behave_expectedly() {
+        let raw = r#"{
+            "id": "ch-1",
+            "series": "Demo",
+            "pages": [
+                { "url": "/media/1.jpg", "width": 800, "height": 1200 },
+                { "url": "/media/2.jpg", "width": 1600, "height": 1000 },
+                { "url": "/media/3.jpg" }
+            ]
+        }"#;
+        let m: Manifest = serde_json::from_str(raw).expect("parse manifest");
+        assert_eq!(m.id, "ch-1");
+        assert_eq!(m.pages.len(), 3);
+        assert!(!m.pages[0].is_wide());
+        assert!(m.pages[1].is_wide());
+        assert!(!m.pages[2].is_wide());
+    }
+}

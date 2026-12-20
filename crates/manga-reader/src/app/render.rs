@@ -1449,3 +1449,67 @@ pub fn compute_spreads(pages: &[Page], cover_alone: bool) -> Vec<Spread> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(w: u32, h: u32) -> Page {
+        Page {
+            url: "/p.jpg".to_string(),
+            width: Some(w),
+            height: Some(h),
+            title: None,
+        }
+    }
+
+    fn spread_indices(pages: &[Page], cover_alone: bool) -> Vec<Vec<usize>> {
+        compute_spreads(pages, cover_alone)
+            .into_iter()
+            .map(|s| s.pages)
+            .collect()
+    }
+
+    #[test]
+    fn compute_spreads_handles_empty_single_cover_and_wide_pages() {
+        assert!(spread_indices(&[], false).is_empty());
+        assert!(spread_indices(&[], true).is_empty());
+
+        let one = [page(800, 1200)];
+        assert_eq!(spread_indices(&one, false), vec![vec![0]]);
+        assert_eq!(spread_indices(&one, true), vec![vec![0]]);
+
+        let four = [
+            page(800, 1200),
+            page(800, 1200),
+            page(800, 1200),
+            page(800, 1200),
+        ];
+        assert_eq!(spread_indices(&four, false), vec![vec![0, 1], vec![2, 3]]);
+        assert_eq!(
+            spread_indices(&four, true),
+            vec![vec![0], vec![1, 2], vec![3]]
+        );
+
+        let with_wide = [
+            page(800, 1200),
+            page(1600, 1000),
+            page(800, 1200),
+            page(800, 1200),
+        ];
+        assert_eq!(
+            spread_indices(&with_wide, false),
+            vec![vec![0], vec![1], vec![2, 3]]
+        );
+        assert_eq!(
+            spread_indices(&with_wide, true),
+            vec![vec![0], vec![1], vec![2, 3]]
+        );
+
+        let starts_wide = [page(1600, 1000), page(800, 1200), page(800, 1200)];
+        assert_eq!(
+            spread_indices(&starts_wide, false),
+            vec![vec![0], vec![1, 2]]
+        );
+    }
+}

@@ -3149,3 +3149,56 @@ fn normalize_opt_attr(value: &str) -> Option<String> {
 fn spawn_comments_load(rc: &Rc<RefCell<ReaderApp>>, api: String) {
     comments::spawn_comments_scope_load(rc, api, None);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safe_url_and_strict_filter_schemes_and_prefixes() {
+        assert_eq!(
+            safe_url_strict("https://example.com/a.jpg").as_deref(),
+            Some("https://example.com/a.jpg")
+        );
+        assert_eq!(
+            safe_url_strict("/api/comments").as_deref(),
+            Some("/api/comments")
+        );
+        assert_eq!(
+            safe_url_strict("./pages/01.jpg").as_deref(),
+            Some("./pages/01.jpg")
+        );
+        assert_eq!(
+            safe_url_strict("../pages/01.jpg").as_deref(),
+            Some("../pages/01.jpg")
+        );
+
+        for rejected in [
+            "",
+            "   ",
+            "javascript:alert(1)",
+            "JAVASCRIPT:alert(1)",
+            "data:text/html,<script>",
+            "//evil.com/x.png",
+            "#section",
+            "pages/01.jpg",
+        ] {
+            assert_eq!(
+                safe_url_strict(rejected),
+                None,
+                "safe_url_strict should reject {rejected:?}"
+            );
+        }
+
+        assert_eq!(
+            safe_url("https://example.com/").as_deref(),
+            Some("https://example.com/")
+        );
+        assert_eq!(safe_url("/manga/demo").as_deref(), Some("/manga/demo"));
+        assert_eq!(safe_url("#top").as_deref(), Some("#top"));
+        assert_eq!(safe_url("javascript:alert(1)"), None);
+        assert_eq!(safe_url("data:image/png;base64,abc"), None);
+        assert_eq!(safe_url("   "), None);
+        assert_eq!(safe_url("pages/01.jpg"), None);
+    }
+}
