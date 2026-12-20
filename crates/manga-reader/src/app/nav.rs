@@ -2,6 +2,17 @@ use super::*;
 use crate::app::render::compute_spreads;
 use crate::dom::set_class;
 
+/// Минимальный горизонтальный сдвиг свайпа (px).
+const SWIPE_MIN_DX: f64 = 40.0;
+/// Свайп засчитывается, только если |dx| > |dy| * ratio (дрожание пальца по вертикали).
+const SWIPE_AXIS_RATIO: f64 = 1.25;
+/// Доля ширины сцены слева/справа под тап-листание.
+const STAGE_EDGE_ZONE: f64 = 0.25;
+/// Цели, по которым тап/свайп сцены не обрабатывается.
+const STAGE_GESTURE_IGNORE: &str = "button, a, input, textarea, select, label, \
+    .chapter-end, .feed-end-page, .chrome-hotspot, .horiz-scroll, .comments-panel, \
+    .settings-pop, .chapters-sheet, .mr-top";
+
 const COMMENTS_EDGE_TRIGGER_PX: f64 = 18.0;
 
 impl ReaderApp {
@@ -573,42 +584,82 @@ impl ReaderApp {
     }
 
     pub fn on_stage_pointer_down(&mut self, ev: &PointerEvent, mode: Mode) {
-        if self.mode != mode || self.mode == Mode::Feed {
+        if self.mode != mode {
             return;
         }
+        if !ev.is_primary() {
+            // Второй палец (пинч / мультитач): текущий жест больше не тап и не свайп.
+            self.ptr_start = None;
+            self.ptr_multi = true;
+            return;
+        }
+        self.ptr_multi = false;
+        self.ptr_start = None;
         if ev.button() != 0 {
             return;
         }
         if self.end_screen {
             return;
         }
-        if target_inside(
-            ev.target().as_ref(),
-            "button, a, .chapter-end, .chrome-hotspot",
-        ) {
+        if target_inside(ev.target().as_ref(), STAGE_GESTURE_IGNORE) {
             return;
         }
         self.ptr_start = Some(PtrStart {
+            id: ev.pointer_id(),
             x: ev.client_x() as f64,
             y: ev.client_y() as f64,
             time: js_sys::Date::now(),
             mode: self.mode,
         });
-        let _ = self.host.focus();
+        self.focus_host_if_safe();
+    }
+
+    pub fn on_stage_pointer_cancel(&mut self, ev: &PointerEvent) {
+        // Браузер забрал жест (прокрутка/зум): состояние сбрасываем полностью.
+        self.ptr_start = None;
+        if ev.is_primary() {
+            self.ptr_multi = false;
+        }
     }
 
     pub fn on_stage_pointer_up(&mut self, ev: &PointerEvent) {
+        if !ev.is_primary() {
+            return;
+        }
+        if self.ptr_multi {
+            self.ptr_multi = false;
+            self.ptr_start = None;
+            return;
+        }
         let Some(start) = self.ptr_start.take() else {
             return;
         };
-        if self.mode != start.mode || self.mode == Mode::Feed || self.end_screen {
+        if start.id != ev.pointer_id() || self.mode != start.mode || self.end_screen {
             return;
         }
         let dx = ev.client_x() as f64 - start.x;
         let dy = ev.client_y() as f64 - start.y;
         let dt = js_sys::Date::now() - start.time;
+        let is_tap = dx.abs() < 10.0 && dy.abs() < 10.0 && dt < 500.0;
+        if self.mode == Mode::Feed {
+            // В ленте горизонтальных свайпов нет: только тап по центру — тумблер шапки.
+            if is_tap && !self.close_sheet_on_stage_tap() {
+                let rect = self.dom.feed_scroll.get_bounding_client_rect();
+                if rect.width() > 0.0 {
+                    let rel = (ev.client_x() as f64 - rect.left()) / rect.width();
+                    if (STAGE_EDGE_ZONE..=1.0 - STAGE_EDGE_ZONE).contains(&rel) {
+                        self.toggle_chrome_from_tap();
+                    }
+                }
+            }
+            return;
+        }
         let horizontal_pan_locked = self.mode == Mode::Single && self.fit == Fit::Original;
-        if !horizontal_pan_locked && dx.abs() > 54.0 && dx.abs() > dy.abs() * 1.15 && dt < 800.0 {
+        if !horizontal_pan_locked
+            && dx.abs() >= SWIPE_MIN_DX
+            && dx.abs() > dy.abs() * SWIPE_AXIS_RATIO
+            && dt < 800.0
+        {
             let logical = if self.direction == Direction::Rtl {
                 if dx > 0.0 {
                     1
@@ -623,7 +674,10 @@ impl ReaderApp {
             self.step_logical(logical);
             return;
         }
-        if dx.abs() <= 10.0 && dy.abs() <= 10.0 && dt < 500.0 {
+        if is_tap {
+            if self.close_sheet_on_stage_tap() {
+                return;
+            }
             let rect = if self.mode == Mode::Single {
                 self.dom.single_view.get_bounding_client_rect()
             } else {
@@ -631,22 +685,38 @@ impl ReaderApp {
             };
             if rect.width() > 0.0 {
                 let rel = (ev.client_x() as f64 - rect.left()) / rect.width();
-                if rel < 0.28 {
+                if rel < STAGE_EDGE_ZONE {
                     self.step_visual(-1);
-                } else if rel > 0.72 {
+                } else if rel > 1.0 - STAGE_EDGE_ZONE {
                     self.step_visual(1);
+                } else if self.is_chrome_overlay() {
+                    self.toggle_chrome_from_tap();
                 } else if self.mode == Mode::Single {
-                    if self.is_chrome_overlay() && !self.chrome_pinned_open() {
-                        // Тап по центральной трети: тумблер автоскрытия шапки.
-                        self.chrome_timer = None;
-                        self.chrome_hidden = !self.chrome_hidden;
-                        self.refresh_shell_classes();
-                    } else {
-                        self.toggle_comments();
-                    }
+                    self.toggle_comments();
                 }
             }
         }
+    }
+
+    /// Тап по сцене при открытой мобильной шторке комментариев закрывает её.
+    fn close_sheet_on_stage_tap(&mut self) -> bool {
+        if self.comments_open && self.is_sheet_layout() {
+            self.set_comments_open_user(false);
+            return true;
+        }
+        false
+    }
+
+    /// Тап по центральной зоне: тумблер автоскрытия шапки (Single / Double / Feed).
+    fn toggle_chrome_from_tap(&mut self) {
+        if !self.is_chrome_overlay() || self.chrome_pinned_open() {
+            return;
+        }
+        self.chrome_timer = None;
+        self.chrome_pointer_in_zone = false;
+        self.chrome_token = self.chrome_token.wrapping_add(1);
+        self.chrome_hidden = !self.chrome_hidden;
+        self.refresh_shell_classes();
     }
 
     pub fn on_horiz_slider_down(&mut self, ev: &PointerEvent) {
@@ -818,7 +888,11 @@ impl ReaderApp {
 
     pub fn update_nav_shift(&self) {
         let mut shift = 0.0f64;
-        if self.mode == Mode::Single && self.comments_open && !self.is_flow_layout() {
+        if self.mode == Mode::Single
+            && self.comments_open
+            && !self.is_flow_layout()
+            && !self.is_sheet_layout()
+        {
             let view = self.dom.single_view.get_bounding_client_rect();
             let panel = self.dom.comments_panel.get_bounding_client_rect();
             if view.width() > 1.0 && panel.width() > 1.0 {
@@ -845,9 +919,17 @@ impl ReaderApp {
     }
 
     pub fn on_resize(&mut self) {
+        let was_narrow = self
+            .dom
+            .layout_opts
+            .iter()
+            .find(|(layout, _)| *layout == CommentsLayout::Pinned)
+            .map(|(_, btn)| btn.has_attribute("disabled"))
+            .unwrap_or(false);
         if self.mode == Mode::Double && self.container_width() < 700 {
             self.switch_mode(Mode::Single, true);
             self.show_toast("Узкий экран: открыт одностраничный режим");
+            return;
         } else if self.mode == Mode::Single {
             let state = self.flow_scroll_state();
             self.refresh_shell_classes();
@@ -880,6 +962,9 @@ impl ReaderApp {
                 self.scroll_feed_to_page(self.current_page);
             }
             self.process_feed_scroll();
+        }
+        if was_narrow != self.is_narrow() {
+            self.refresh_controls();
         }
     }
 

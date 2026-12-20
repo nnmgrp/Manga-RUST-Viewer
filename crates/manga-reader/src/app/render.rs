@@ -2,10 +2,22 @@ use super::*;
 use crate::dom::{set_class, set_hidden, set_pressed, set_text};
 
 impl ReaderApp {
+    /// Узкая ширина читалки: боковая колонка комментариев рядом со страницей не помещается.
+    pub fn is_narrow(&self) -> bool {
+        self.container_width() < 720
+    }
+
+    /// «Снизу»: комментарии идут потоком под сценой (на любой ширине).
     pub fn is_flow_layout(&self) -> bool {
+        self.mode != Mode::Double && self.comments_layout == CommentsLayout::Bottom
+    }
+
+    /// На узком экране «Авто» / «Всплывающие» / «Сбоку» показываются как
+    /// оверлейная шторка снизу. Сохранённый выбор пользователя не меняется.
+    pub fn is_sheet_layout(&self) -> bool {
         self.mode != Mode::Double
-            && (self.comments_layout == CommentsLayout::Bottom
-                || (self.comments_layout == CommentsLayout::Auto && self.container_width() < 720))
+            && self.comments_layout != CommentsLayout::Bottom
+            && self.is_narrow()
     }
 
     pub fn update_flow_metrics(&self) {
@@ -28,6 +40,8 @@ impl ReaderApp {
         cls.push(' ');
         if self.is_flow_layout() {
             cls.push_str("layout-flow");
+        } else if self.is_sheet_layout() {
+            cls.push_str("layout-sheet");
         } else {
             cls.push_str(self.comments_layout.css());
         }
@@ -202,8 +216,19 @@ impl ReaderApp {
                 let _ = btn.remove_attribute("title");
             }
         }
+        let narrow = self.is_narrow();
         for (layout, btn) in &self.dom.layout_opts {
             set_pressed(btn, *layout == self.comments_layout);
+            if *layout == CommentsLayout::Pinned {
+                if narrow {
+                    // Колонка сбоку не помещается: показываем шторку, выбор не трогаем.
+                    let _ = btn.set_attribute("disabled", "");
+                    let _ = btn.set_attribute("title", "Доступно на широком экране");
+                } else {
+                    let _ = btn.remove_attribute("disabled");
+                    let _ = btn.remove_attribute("title");
+                }
+            }
         }
         for (dir, btn) in &self.dom.dir_opts {
             set_pressed(btn, *dir == self.direction);
@@ -501,7 +526,7 @@ impl ReaderApp {
             let weak = self.self_ref.clone();
             let image = self.dom.single_img.clone();
             spawn_local(async move {
-                let _ = JsFuture::from(wait_image_loaded(&image)).await;
+                wait_image_loaded(&image).await;
                 if !single_img_token_current(&weak, token) {
                     return;
                 }
@@ -689,7 +714,7 @@ impl ReaderApp {
         let weak = self.self_ref.clone();
         spawn_local(async move {
             for image in images {
-                let _ = JsFuture::from(wait_image_loaded(&image)).await;
+                wait_image_loaded(&image).await;
                 if !spread_token_current(&weak, token) {
                     return;
                 }
@@ -982,25 +1007,51 @@ impl ReaderApp {
     }
 }
 
-fn wait_image_loaded(image: &HtmlImageElement) -> js_sys::Promise {
-    let image = image.clone();
-    js_sys::Promise::new(&mut move |resolve, _reject| {
-        if image.complete() {
-            let _ = resolve.call0(&JsValue::UNDEFINED);
-            return;
+async fn wait_image_loaded(image: &HtmlImageElement) {
+    if image.complete() {
+        return;
+    }
+    struct Guard {
+        image: HtmlImageElement,
+        listeners: Option<(Closure<dyn FnMut()>, Closure<dyn FnMut()>)>,
+    }
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            if let Some((on_load, on_error)) = self.listeners.take() {
+                let _ = self
+                    .image
+                    .remove_event_listener_with_callback("load", on_load.as_ref().unchecked_ref());
+                let _ = self.image.remove_event_listener_with_callback(
+                    "error",
+                    on_error.as_ref().unchecked_ref(),
+                );
+            }
         }
-        let img = image.clone();
-        let resolve_for_load = resolve.clone();
-        let on_load = Closure::once_into_js(move || {
-            let _ = resolve_for_load.call0(&JsValue::UNDEFINED);
-        });
-        let resolve_for_error = resolve.clone();
-        let on_error = Closure::once_into_js(move || {
-            let _ = resolve_for_error.call0(&JsValue::UNDEFINED);
-        });
-        let _ = img.add_event_listener_with_callback("load", on_load.unchecked_ref());
-        let _ = img.add_event_listener_with_callback("error", on_error.unchecked_ref());
-    })
+    }
+    let mut guard = Guard {
+        image: image.clone(),
+        listeners: None,
+    };
+    let promise = js_sys::Promise::new(&mut |resolve, _reject| {
+        let done = Rc::new(std::cell::Cell::new(false));
+        let make = || {
+            let resolve = resolve.clone();
+            let done = done.clone();
+            Closure::<dyn FnMut()>::new(move || {
+                if done.replace(true) {
+                    return;
+                }
+                let _ = resolve.call0(&JsValue::UNDEFINED);
+            })
+        };
+        let on_load = make();
+        let on_error = make();
+        let _ = image.add_event_listener_with_callback("load", on_load.as_ref().unchecked_ref());
+        let _ = image.add_event_listener_with_callback("error", on_error.as_ref().unchecked_ref());
+        guard.listeners = Some((on_load, on_error));
+    });
+    let _ = JsFuture::from(promise).await;
+    drop(guard);
 }
 
 fn relative_luminance(hex: &str) -> Option<f64> {

@@ -460,6 +460,7 @@ pub struct FeedPage {
 }
 
 pub struct PtrStart {
+    pub id: i32,
     pub x: f64,
     pub y: f64,
     pub time: f64,
@@ -696,6 +697,9 @@ pub struct ReaderApp {
     pub feed_raf_pending: bool,
     pub preload_imgs: HashMap<usize, HtmlImageElement>,
     pub ptr_start: Option<PtrStart>,
+    /// Во время жеста появился второй палец (пинч/мультитач): жест отменён
+    /// до отпускания основного указателя.
+    pub ptr_multi: bool,
     pub slider_dragging: bool,
     pub explicit_mode: Option<Mode>,
     pub explicit_direction: Option<Direction>,
@@ -941,6 +945,7 @@ impl ReaderApp {
             feed_raf_pending: false,
             preload_imgs: HashMap::new(),
             ptr_start: None,
+            ptr_multi: false,
             slider_dragging: false,
             explicit_mode,
             explicit_direction,
@@ -2756,23 +2761,30 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
     for (view, mode) in [
         (&refs.single_view, Mode::Single),
         (&refs.double_view, Mode::Double),
+        (&refs.feed_scroll, Mode::Feed),
     ] {
         {
             let rc = rc.clone();
             listeners.push(view, "pointerdown", move |ev: PointerEvent| {
-                rc.borrow_mut().on_stage_pointer_down(&ev, mode);
+                if let Ok(mut app) = rc.try_borrow_mut() {
+                    app.on_stage_pointer_down(&ev, mode);
+                }
             });
         }
         {
             let rc = rc.clone();
             listeners.push(view, "pointerup", move |ev: PointerEvent| {
-                rc.borrow_mut().on_stage_pointer_up(&ev);
+                if let Ok(mut app) = rc.try_borrow_mut() {
+                    app.on_stage_pointer_up(&ev);
+                }
             });
         }
         {
             let rc = rc.clone();
-            listeners.push(view, "pointercancel", move |_ev: PointerEvent| {
-                rc.borrow_mut().ptr_start = None;
+            listeners.push(view, "pointercancel", move |ev: PointerEvent| {
+                if let Ok(mut app) = rc.try_borrow_mut() {
+                    app.on_stage_pointer_cancel(&ev);
+                }
             });
         }
     }

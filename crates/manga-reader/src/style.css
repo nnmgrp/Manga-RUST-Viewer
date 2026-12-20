@@ -268,7 +268,7 @@ a {
 
 .mr-top {
   position: relative;
-  z-index: 40;
+  z-index: 50;
   flex: 0 0 auto;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
@@ -949,6 +949,7 @@ a {
   animation: pop-in 0.16s ease both;
   max-height: min(460px, calc(100vh - 84px));
   overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--scroll-thumb) transparent;
 }
@@ -1287,6 +1288,15 @@ a {
 
 .single-viewport.fit-height {
   overflow: hidden;
+  touch-action: pan-y;
+}
+
+.single-viewport.fit-width {
+  touch-action: pan-y;
+}
+
+.single-viewport.fit-original {
+  touch-action: pan-x pan-y;
 }
 
 .single-canvas {
@@ -1563,6 +1573,7 @@ a {
 .double-view {
   align-items: stretch;
   justify-content: center;
+  touch-action: pan-y;
 }
 
 .double-frame {
@@ -1582,6 +1593,7 @@ a {
   padding-left: 18px;
   padding-right: 18px;
   pointer-events: none;
+  touch-action: pan-y;
   transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
   will-change: auto;
@@ -2160,6 +2172,8 @@ a {
 .mr-app.comments-open.layout-bottom:not(.mode-double) .comments-panel {
   grid-column: 1;
   grid-row: 2;
+  margin-top: 0;
+  padding-top: 0;
   border-top: 1px solid var(--border);
   border-left: 0;
 }
@@ -2254,6 +2268,8 @@ a {
   width: 100%;
   height: auto;
   min-height: var(--flow-stage-h, 300px);
+  margin-top: 0;
+  padding-top: 0;
   overflow: visible;
   border: 0;
   border-top: 1px solid var(--border);
@@ -2368,6 +2384,52 @@ a {
     opacity: 1;
     transform: translateX(0);
   }
+}
+
+@keyframes comments-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.mr-app.comments-open.layout-sheet:not(.mode-double) .mr-stage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: rgba(10, 12, 20, 0.28);
+  pointer-events: none;
+}
+
+.mr-app.comments-open.layout-sheet:not(.mode-double) .comments-panel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  top: auto;
+  z-index: 45;
+  width: 100%;
+  height: 72%;
+  max-height: calc(100% - 56px);
+  margin: 0;
+  padding-top: 0;
+  border: 0;
+  border-top: 1px solid var(--border-strong);
+  border-radius: 18px 18px 0 0;
+  background: var(--panel-solid);
+  box-shadow: var(--shadow-lg);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  animation: comments-sheet-in 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mr-app.comments-open.layout-sheet:not(.mode-double) .cp-compose {
+  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
 }
 
 .mr-app.comments-open.layout-pinned:not(.mode-double) .comments-panel,
@@ -3036,31 +3098,26 @@ a {
   .fit-seg {
     flex: 0 0 auto;
   }
+
+  .settings-pop {
+    width: min(364px, calc(100cqw - 24px));
+    max-height: min(460px, calc(100vh - 118px));
+    max-height: min(460px, calc(100dvh - 118px));
+  }
 }
 
 @container reader (max-width: 719.98px) {
-  .mr-app.comments-open:not(.mode-double):not(.layout-flow) .mr-main {
-    grid-template-columns: minmax(0, 1fr) !important;
-    grid-template-rows: minmax(0, 1fr) minmax(170px, 38%) !important;
+  .mr-app.comments-open.layout-flow:not(.mode-double) .comments-panel,
+  .mr-app.comments-open.layout-bottom:not(.mode-double) .comments-panel {
+    margin-top: 0;
+    padding-top: 0;
   }
 
-  .mr-app.comments-open:not(.mode-double):not(.layout-flow) .comments-panel {
-    position: static !important;
-    top: auto !important;
-    right: auto !important;
-    bottom: auto !important;
-    grid-column: 1 !important;
-    grid-row: 2 !important;
-    width: auto !important;
-    height: auto !important;
-    margin: 0 !important;
-    border: 0 !important;
-    border-top: 1px solid var(--border) !important;
-    border-radius: 18px 18px 0 0 !important;
-    background: var(--panel) !important;
-    box-shadow: none !important;
-    -webkit-backdrop-filter: none !important;
-    backdrop-filter: none !important;
+  .mr-app.comments-open.layout-pinned:not(.mode-double) .mr-main,
+  .mr-app.comments-open.layout-floating:not(.mode-double) .mr-main,
+  .mr-app.comments-open.layout-auto:not(.mode-double) .mr-main {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
   }
 }
 
@@ -3074,13 +3131,26 @@ a {
     padding: 7px 10px;
   }
 
+  .tb-left:has(.chapter-capsule:not([hidden]) .chapter-capsule-label:not([hidden])) .chapter-meta {
+    display: none;
+  }
+
   .chapter-title {
     max-width: 104px;
     font-size: 13.5px;
   }
 
+  .chapter-capsule {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+  }
+
   .chapter-capsule-label {
-    max-width: 78px;
+    min-width: 0;
+    max-width: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .chapters-toggle {
