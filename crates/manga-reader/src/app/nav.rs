@@ -778,6 +778,14 @@ impl ReaderApp {
         if !self.comments_open || !self.is_sheet_layout() {
             return;
         }
+        if self
+            .dom
+            .comments_panel
+            .class_list()
+            .contains("sheet-closing")
+        {
+            return;
+        }
         if !ev.is_primary() || ev.button() != 0 {
             self.sheet_drag = None;
             return;
@@ -795,7 +803,11 @@ impl ReaderApp {
         }
         self.sheet_token = self.sheet_token.wrapping_add(1);
         self.sheet_timer = None;
-        set_class(&self.dom.comments_panel, "sheet-closing", false);
+        let style = self.dom.comments_panel.style();
+        let _ = style.remove_property("transform");
+        let _ = style.remove_property("transition");
+        let _ = style.remove_property("opacity");
+        set_class(&self.dom.comments_panel, "sheet-dragging", false);
         self.sheet_drag = Some(SheetDrag {
             id: ev.pointer_id(),
             start_x: ev.client_x() as f64,

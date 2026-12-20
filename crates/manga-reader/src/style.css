@@ -1281,13 +1281,14 @@ a {
   position: absolute;
   inset: 0;
   overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 .single-layer {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  touch-action: pan-y;
+  overscroll-behavior: contain;
   transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
   will-change: auto;
