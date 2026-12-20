@@ -29,6 +29,8 @@ pub struct StoredSettings {
     pub stage_bg_alpha: Option<u8>,
     #[serde(default)]
     pub page_brightness: Option<u8>,
+    #[serde(default, rename = "pageSepia")]
+    pub page_sepia: Option<u8>,
     #[serde(default)]
     pub feed_width: Option<String>,
     #[serde(default, rename = "autoTabletSpread")]
@@ -69,6 +71,7 @@ mod tests {
         assert_eq!(parsed.stage_bg, None);
         assert_eq!(parsed.stage_bg_alpha, None);
         assert_eq!(parsed.page_brightness, None);
+        assert_eq!(parsed.page_sepia, None);
         assert_eq!(parsed.feed_width, None);
         assert_eq!(parsed.auto_tablet_spread, None);
     }
@@ -81,6 +84,7 @@ mod tests {
             "stageBg": "preset:midnight",
             "stageBgAlpha": 45,
             "pageBrightness": 90,
+            "pageSepia": 25,
             "feedWidth": "narrow",
             "autoTabletSpread": false,
             "seriesDirections": { "s1": "ltr" }
@@ -90,6 +94,7 @@ mod tests {
         assert_eq!(parsed.stage_bg.as_deref(), Some("preset:midnight"));
         assert_eq!(parsed.stage_bg_alpha, Some(45));
         assert_eq!(parsed.page_brightness, Some(90));
+        assert_eq!(parsed.page_sepia, Some(25));
         assert_eq!(parsed.feed_width.as_deref(), Some("narrow"));
         assert_eq!(parsed.auto_tablet_spread, Some(false));
         assert_eq!(

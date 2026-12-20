@@ -139,13 +139,20 @@ impl ReaderApp {
                 let _ = style.remove_property("--jump-halo");
             }
         }
+        let mut filters: Vec<String> = Vec::new();
         if self.page_brightness < 100 {
-            let _ = style.set_property(
-                "--page-filter",
-                &format!("brightness({:.2})", self.page_brightness as f64 / 100.0),
-            );
-        } else {
+            filters.push(format!(
+                "brightness({:.2})",
+                self.page_brightness as f64 / 100.0
+            ));
+        }
+        if self.page_sepia > 0 {
+            filters.push(format!("sepia({:.2})", self.page_sepia as f64 / 100.0));
+        }
+        if filters.is_empty() {
             let _ = style.remove_property("--page-filter");
+        } else {
+            let _ = style.set_property("--page-filter", &filters.join(" "));
         }
         let _ = style.set_property("--feed-max-w", self.feed_width.css());
         set_class(
@@ -160,7 +167,8 @@ impl ReaderApp {
         set_hidden(&self.dom.settings_appearance, !self.settings_appearance);
         let has_custom = matches!(self.theme, Theme::Sepia | Theme::Amoled)
             || self.stage_bg.is_some()
-            || self.page_brightness < 100;
+            || self.page_brightness < 100
+            || self.page_sepia > 0;
         set_class(&self.dom.sp_appearance_btn, "has-custom", has_custom);
         set_hidden(&self.dom.feed_width_section, self.mode != Mode::Feed);
         set_hidden(&self.dom.cover_alone_section, self.mode != Mode::Double);
@@ -211,6 +219,8 @@ impl ReaderApp {
             &self.dom.brightness_val,
             &format!("{}%", self.page_brightness),
         );
+        self.dom.sepia.set_value(&self.page_sepia.to_string());
+        set_text(&self.dom.sepia_val, &format!("{}%", self.page_sepia));
     }
 
     pub fn effective_fit(&self) -> Fit {

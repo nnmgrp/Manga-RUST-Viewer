@@ -538,6 +538,8 @@ pub struct DomRefs {
     pub stage_presets: HtmlElement,
     pub brightness: web_sys::HtmlInputElement,
     pub brightness_val: HtmlElement,
+    pub sepia: web_sys::HtmlInputElement,
+    pub sepia_val: HtmlElement,
     pub reset_appearance_btn: HtmlElement,
     pub feed_width_section: HtmlElement,
     pub feed_width_opts: Vec<(FeedWidth, HtmlElement)>,
@@ -735,6 +737,7 @@ pub struct ReaderApp {
     pub stage_bg: Option<String>,
     pub stage_bg_alpha: u8,
     pub page_brightness: u8,
+    pub page_sepia: u8,
     pub feed_width: FeedWidth,
     pub cover_alone: bool,
     pub auto_tablet_spread: bool,
@@ -844,6 +847,7 @@ impl ReaderApp {
         let stage_bg = stored.stage_bg.as_deref().and_then(normalize_stage_bg);
         let stage_bg_alpha = stored.stage_bg_alpha.unwrap_or(100).min(100);
         let page_brightness = stored.page_brightness.unwrap_or(100).clamp(60, 100);
+        let page_sepia = stored.page_sepia.unwrap_or(0).clamp(0, 60);
         let feed_width = stored
             .feed_width
             .as_deref()
@@ -1023,6 +1027,7 @@ impl ReaderApp {
             stage_bg,
             stage_bg_alpha,
             page_brightness,
+            page_sepia,
             feed_width,
             cover_alone: true,
             auto_tablet_spread,
@@ -1099,6 +1104,7 @@ impl ReaderApp {
             stage_bg: self.stage_bg.clone(),
             stage_bg_alpha: Some(self.stage_bg_alpha),
             page_brightness: Some(self.page_brightness),
+            page_sepia: Some(self.page_sepia),
             feed_width: Some(self.feed_width.stored().to_string()),
             auto_tablet_spread: Some(self.auto_tablet_spread),
         }
@@ -1816,6 +1822,13 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
                 </div>
               </div>
               <div class="sp-section">
+                <div class="sp-label">Тёплый фильтр (Сепия)</div>
+                <div class="sp-range-row">
+                  <input type="range" class="sp-sepia" min="0" max="60" step="5" value="0" aria-label="Тёплый фильтр страниц">
+                  <span class="sp-range-val sp-sepia-val">0%</span>
+                </div>
+              </div>
+              <div class="sp-section">
                 <div class="sp-label">Шкала прогресса</div>
                 <div class="seg sp-seg progress-options">
                   <button type="button" class="seg-btn" data-progress-opt="bottom">Снизу</button>
@@ -2005,6 +2018,8 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
     let stage_presets = qs::<HtmlElement>(root, ".sp-stage-presets");
     let brightness = qs::<web_sys::HtmlInputElement>(root, ".sp-brightness");
     let brightness_val = qs::<HtmlElement>(root, ".sp-brightness-val");
+    let sepia = qs::<web_sys::HtmlInputElement>(root, ".sp-sepia");
+    let sepia_val = qs::<HtmlElement>(root, ".sp-sepia-val");
     let reset_appearance_btn = qs::<HtmlElement>(root, ".sp-reset-appearance");
     let feed_width_section = qs::<HtmlElement>(root, ".sp-feed-width");
     let feed_width_opts = vec![
@@ -2193,6 +2208,8 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
         stage_presets,
         brightness,
         brightness_val,
+        sepia,
+        sepia_val,
         reset_appearance_btn,
         feed_width_section,
         feed_width_opts,
@@ -2316,7 +2333,7 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
             rc.borrow_mut().set_direction_user(dir);
         });
     }
-    let (feed_width_opts, sp_presets, stage_color, stage_hex, stage_alpha, brightness) = {
+    let (feed_width_opts, sp_presets, stage_color, stage_hex, stage_alpha, brightness, sepia) = {
         let app = rc.borrow();
         (
             app.dom.feed_width_opts.clone(),
@@ -2325,6 +2342,7 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
             app.dom.stage_hex.clone(),
             app.dom.stage_alpha.clone(),
             app.dom.brightness.clone(),
+            app.dom.sepia.clone(),
         )
     };
     for (width, btn) in feed_width_opts {
@@ -2391,6 +2409,14 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
         let rc = rc.clone();
         listeners.push(&brightness, "input", move |_ev: web_sys::Event| {
             rc.borrow_mut().on_brightness_input();
+        });
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(&sepia, "input", move |_ev: web_sys::Event| {
+            if let Ok(mut app) = rc.try_borrow_mut() {
+                app.on_sepia_input();
+            }
         });
     }
 

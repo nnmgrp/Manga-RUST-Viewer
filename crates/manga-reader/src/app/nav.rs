@@ -2407,10 +2407,22 @@ impl ReaderApp {
         self.refresh_appearance_controls();
     }
 
+    pub fn on_sepia_input(&mut self) {
+        let raw = self.dom.sepia.value();
+        let Ok(value) = raw.trim().parse::<u8>() else {
+            return;
+        };
+        self.page_sepia = value.clamp(0, 60);
+        self.persist();
+        self.apply_appearance();
+        self.refresh_appearance_controls();
+    }
+
     pub fn reset_appearance_user(&mut self) {
         self.stage_bg = None;
         self.stage_bg_alpha = 100;
         self.page_brightness = 100;
+        self.page_sepia = 0;
         if matches!(self.theme, Theme::Sepia | Theme::Amoled) {
             self.theme = Theme::Auto;
         }
