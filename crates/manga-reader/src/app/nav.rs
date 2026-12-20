@@ -604,7 +604,7 @@ impl ReaderApp {
     }
 
     fn should_ignore_stage_pointer(&self, ev: &PointerEvent) -> bool {
-        if ev.pointer_type() == "touch" {
+        if self.mode != Mode::Feed && ev.pointer_type() == "touch" {
             return true;
         }
         self.last_touch_start_ms > 0.0 && js_sys::Date::now() - self.last_touch_start_ms < 500.0
@@ -794,6 +794,7 @@ impl ReaderApp {
     }
 
     pub fn on_stage_touch_end(&mut self, ev: &web_sys::TouchEvent) {
+        self.last_touch_start_ms = js_sys::Date::now();
         if self.touch_multi {
             if ev.touches().length() == 0 {
                 self.touch_multi = false;

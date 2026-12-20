@@ -526,7 +526,6 @@ impl ReaderApp {
         let url = self.page_urls[page_index].clone();
         let title = self.page_title(page_index);
         viewport.set_class_name(&format!("single-viewport {}", self.fit.css()));
-        set_class(image, "loaded", false);
         set_class(image, "errored", false);
         image.set_alt(&title);
         let _ = image.set_attribute("title", &title);
@@ -556,11 +555,12 @@ impl ReaderApp {
         }
         let src_changed = image.src() != url;
         if src_changed {
+            set_class(image, "loaded", false);
             image.set_src(&url);
         }
         let ready = image.complete() && image.natural_width() > 0;
-        if !src_changed && ready {
-            set_class(image, "loaded", true);
+        if !src_changed {
+            set_class(image, "loaded", ready);
         }
         viewport.set_scroll_top(0);
         viewport.set_scroll_left(0);

@@ -1303,7 +1303,7 @@ a {
   overscroll-behavior: none;
   transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
-  will-change: auto;
+  will-change: transform;
 }
 
 .single-layer.center {
@@ -1320,7 +1320,6 @@ a {
 }
 
 .single-layer.animated {
-  will-change: transform;
   transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -1662,7 +1661,7 @@ a {
   overscroll-behavior: none;
   transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
-  will-change: auto;
+  will-change: transform;
 }
 
 .spread-layer.center {
@@ -1679,7 +1678,6 @@ a {
 }
 
 .spread-layer.animated {
-  will-change: transform;
   transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -1776,11 +1774,7 @@ a {
   display: none !important;
 }
 
-.chrome-overlay .mr-app:not(.layout-flow):not(.mode-feed) {
-  overscroll-behavior: none;
-}
-
-.mr-top {
+.chrome-overlay .mr-top {
   position: absolute;
   top: 0;
   right: 0;
@@ -1799,19 +1793,11 @@ a {
     background-color 0.2s ease;
 }
 
-.mr-app.has-stage-bg.chrome-overlay .mr-app:not(.layout-flow):not(.mode-feed) {
-  overscroll-behavior: none;
-}
-
-.mr-top {
+.mr-app.has-stage-bg.chrome-overlay .mr-top {
   background: color-mix(in srgb, var(--panel) 84%, transparent);
 }
 
-.chrome-overlay.chrome-hidden .mr-app:not(.layout-flow):not(.mode-feed) {
-  overscroll-behavior: none;
-}
-
-.mr-top {
+.chrome-overlay.chrome-hidden .mr-top {
   opacity: 0;
   pointer-events: none;
   transform: translate3d(0, -6px, 0);
