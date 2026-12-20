@@ -188,7 +188,14 @@ impl ReaderApp {
         let top = (main.scroll_top() as f64 + cp_rect.top() - main_rect.top())
             .round()
             .max(0.0);
-        main.set_scroll_top(top as i32);
+        let opts = web_sys::ScrollToOptions::new();
+        opts.set_top(top);
+        opts.set_behavior(if render::prefers_reduced_motion() {
+            web_sys::ScrollBehavior::Auto
+        } else {
+            web_sys::ScrollBehavior::Smooth
+        });
+        main.scroll_to_with_scroll_to_options(&opts);
     }
 
     pub(crate) fn close_comments_overlay(&mut self) {

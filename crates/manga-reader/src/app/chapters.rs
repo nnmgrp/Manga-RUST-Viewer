@@ -159,6 +159,10 @@ impl ReaderApp {
         self.manifest_url = url.to_string();
         self.inline_manifest = None;
         self.close_chapters();
+        if self.is_flow_layout() {
+            self.dom.main.set_scroll_top(0);
+            self.dom.feed_scroll.set_scroll_top(0);
+        }
         self.reload();
         if let Some(rc) = self.self_ref.upgrade() {
             spawn_local(async move {

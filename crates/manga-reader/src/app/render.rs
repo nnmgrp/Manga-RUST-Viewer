@@ -67,6 +67,9 @@ impl ReaderApp {
         if self.end_screen {
             cls.push_str(" end-open");
         }
+        if self.is_touch_device() {
+            cls.push_str(" is-touch");
+        }
         self.dom.app.set_class_name(&cls);
         let _ = self.root.set_attribute("data-theme", self.theme.css());
         self.apply_appearance();
@@ -440,6 +443,10 @@ impl ReaderApp {
         let mode = self.explicit_mode.unwrap_or(default_mode);
         self.mode = Mode::Single;
         self.switch_mode(mode, true);
+        if self.is_flow_layout() {
+            self.dom.main.set_scroll_top(0);
+            self.dom.feed_scroll.set_scroll_top(0);
+        }
         self.refresh_overlays();
         self.reveal_chrome_after_manifest();
         self.focus_host_if_safe();
@@ -648,11 +655,12 @@ impl ReaderApp {
         if old_page != target {
             self.on_page_changed(old_page, target);
         }
+        self.hide_chrome_on_page_turn();
         self.preload_around();
-        self.refresh_controls();
         if !can_animate {
             self.cancel_single_animation();
             self.render_single();
+            self.refresh_controls();
             return;
         }
         self.single_anim_token = self.single_anim_token.wrapping_add(1);
@@ -710,6 +718,7 @@ impl ReaderApp {
         }
         if self.mode != Mode::Single || self.end_screen || self.is_flow_layout() {
             self.cancel_single_animation();
+            self.refresh_controls();
             return;
         }
         let delta = self.single_pending_delta;
@@ -717,6 +726,7 @@ impl ReaderApp {
         let active = 1 - incoming;
         if self.single_pending_target >= self.total_pages() || self.dom.single_layers.len() < 2 {
             self.cancel_single_animation();
+            self.refresh_controls();
             return;
         }
         let incoming_img = &self.dom.single_imgs[incoming];
@@ -774,6 +784,9 @@ impl ReaderApp {
         if self.single_anim_token != token || self.mode != Mode::Single {
             return;
         }
+        // Обновляем счётчик страниц и прогресс в момент фактического старта слайда,
+        // чтобы при медленной загрузке новый номер не висел поверх старой страницы.
+        self.refresh_controls();
         let weak = self.self_ref.clone();
         let animated = incoming_layer.clone();
         self.single_listeners.push(
@@ -987,6 +1000,7 @@ impl ReaderApp {
         if old_page != self.current_page {
             self.on_page_changed(old_page, self.current_page);
         }
+        self.hide_chrome_on_page_turn();
         self.preload_around();
         self.refresh_controls();
         if !can_animate {
@@ -1385,6 +1399,16 @@ pub(crate) fn prefers_reduced_motion() -> bool {
         .flatten()
         .map(|query| query.matches())
         .unwrap_or(false)
+}
+
+impl ReaderApp {
+    pub(crate) fn is_touch_device(&self) -> bool {
+        self.last_pointer_touch || is_coarse_pointer() || has_touch_points()
+    }
+}
+
+pub(crate) fn has_touch_points() -> bool {
+    dom::window().navigator().max_touch_points() > 0
 }
 
 pub(crate) fn is_coarse_pointer() -> bool {

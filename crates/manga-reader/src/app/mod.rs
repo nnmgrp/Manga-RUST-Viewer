@@ -703,6 +703,7 @@ pub struct ReaderApp {
     pub chrome_mode: ChromeMode,
     pub progress_pos: ProgressPos,
     pub chrome_pointer_in_zone: bool,
+    pub last_pointer_touch: bool,
     pub chrome_hidden: bool,
     pub chrome_token: u32,
     pub page_jump_open: bool,
@@ -969,6 +970,7 @@ impl ReaderApp {
             chrome_mode,
             progress_pos,
             chrome_pointer_in_zone: false,
+            last_pointer_touch: false,
             chrome_hidden: false,
             chrome_token: 0,
             page_jump_open: false,
@@ -1643,9 +1645,9 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
       </div>
       <div class="tb-center">
         <div class="seg mode-seg" role="group" aria-label="Режим чтения">
-          <button type="button" class="seg-btn mode-btn" data-mode="feed" title="Вертикальная лента">{i_feed}<span class="seg-label">Лента</span></button>
-          <button type="button" class="seg-btn mode-btn" data-mode="single" title="Одностраничный режим">{i_single}<span class="seg-label">Страница</span></button>
-          <button type="button" class="seg-btn mode-btn" data-mode="double" title="Двустраничный разворот">{i_double}<span class="seg-label">Разворот</span></button>
+          <button type="button" class="seg-btn mode-btn" data-mode="feed" title="Вертикальная лента" aria-label="Вертикальная лента">{i_feed}<span class="seg-label">Лента</span></button>
+          <button type="button" class="seg-btn mode-btn" data-mode="single" title="Одностраничный режим" aria-label="Одностраничный режим">{i_single}<span class="seg-label">Страница</span></button>
+          <button type="button" class="seg-btn mode-btn" data-mode="double" title="Двустраничный разворот" aria-label="Двустраничный разворот">{i_double}<span class="seg-label">Разворот</span></button>
         </div>
         <div class="seg fit-seg" role="group" aria-label="Масштаб страницы">
           <button type="button" class="seg-btn fit-btn" data-fit="original" title="Натуральный размер 1:1">1:1</button>

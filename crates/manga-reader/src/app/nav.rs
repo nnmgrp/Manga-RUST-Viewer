@@ -253,6 +253,9 @@ impl ReaderApp {
                 self.on_page_changed(old, page);
             }
         }
+        if old != page {
+            self.hide_chrome_on_page_turn();
+        }
         self.refresh_controls();
     }
 
@@ -268,12 +271,13 @@ impl ReaderApp {
             Mode::Feed => {
                 self.scroll_feed_to_page(page);
                 self.process_feed_scroll();
+                self.hide_chrome_on_page_turn();
             }
             Mode::Double => {
                 self.spread_index = self.spread_index_for_page(page);
                 self.end_screen = false;
                 self.render_spread();
-                self.hide_chrome_for_content();
+                self.hide_chrome_on_page_turn();
                 self.refresh_controls();
             }
         }
@@ -600,6 +604,15 @@ impl ReaderApp {
     }
 
     pub fn on_stage_pointer_down(&mut self, ev: &PointerEvent, mode: Mode) {
+        if ev.pointer_type() != "mouse" {
+            // Защита от «залипания» шапки на планшетах (десктопный Chrome может присылать
+            // синтетические mouse-подобные состояния после тача или пера).
+            self.chrome_pointer_in_zone = false;
+            if !self.last_pointer_touch {
+                self.last_pointer_touch = true;
+                set_class(&self.dom.app, "is-touch", true);
+            }
+        }
         if self.mode != mode {
             return;
         }
@@ -760,6 +773,14 @@ impl ReaderApp {
         self.chrome_token = self.chrome_token.wrapping_add(1);
         self.chrome_hidden = hidden;
         self.refresh_shell_classes();
+    }
+
+    /// Автоматически скрывает overlay-шапку при перелистывании страницы, если
+    /// курсор мыши не удерживает верхнюю зону и не открыты служебные поповеры.
+    pub(crate) fn hide_chrome_on_page_turn(&mut self) {
+        if self.is_chrome_overlay() && !self.chrome_pinned_open() && !self.chrome_pointer_in_zone {
+            self.set_chrome_hidden_from_gesture(true);
+        }
     }
 
     pub fn cancel_sheet_anim(&mut self) {
@@ -1028,6 +1049,7 @@ impl ReaderApp {
     pub fn chrome_pinned_open(&self) -> bool {
         self.settings_open
             || self.chapters_open
+            || self.page_jump_open
             || self.end_screen
             || self.loading
             || self.error.is_some()
@@ -1096,7 +1118,15 @@ impl ReaderApp {
 
     pub fn on_chrome_pointer_move(&mut self, ev: &PointerEvent) {
         self.update_nav_edge_hover(ev);
-        if !self.is_chrome_overlay() || ev.pointer_type() == "touch" {
+        if !self.is_chrome_overlay() {
+            return;
+        }
+        if ev.pointer_type() != "mouse" {
+            self.chrome_pointer_in_zone = false;
+            if !self.last_pointer_touch {
+                self.last_pointer_touch = true;
+                set_class(&self.dom.app, "is-touch", true);
+            }
             return;
         }
         let app_top = self.dom.app.get_bounding_client_rect().top();
@@ -1126,7 +1156,7 @@ impl ReaderApp {
     pub fn on_chrome_pointer_leave(&mut self, ev: &PointerEvent) {
         set_class(&self.dom.app, "nav-edge-left", false);
         set_class(&self.dom.app, "nav-edge-right", false);
-        if !self.is_chrome_overlay() || ev.pointer_type() == "touch" {
+        if !self.is_chrome_overlay() || ev.pointer_type() != "mouse" {
             return;
         }
         self.chrome_pointer_in_zone = false;

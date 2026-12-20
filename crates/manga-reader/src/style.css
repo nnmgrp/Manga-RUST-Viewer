@@ -306,6 +306,7 @@ a {
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  flex-shrink: 0;
   gap: 8px;
   min-width: 0;
 }
@@ -1825,6 +1826,16 @@ a {
   opacity: 0.9;
 }
 
+.mr-app.is-touch .double-hint {
+  display: none;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .double-hint {
+    display: none;
+  }
+}
+
 .chapter-end {
   position: absolute;
   inset: 0;
@@ -2332,7 +2343,7 @@ a {
   display: flex;
   width: 100%;
   height: auto;
-  min-height: var(--flow-stage-h, 300px);
+  min-height: 0;
   margin-top: 0;
   padding-top: 0;
   overflow: visible;
@@ -3141,8 +3152,9 @@ a {
   }
 }
 
-@container reader (max-width: 900px) {
+@container reader (max-width: 1060px) {
   .mr-toolbar {
+    grid-template-columns: minmax(0, 1fr) auto auto;
     gap: 8px;
     padding: 9px 12px;
   }
@@ -3150,9 +3162,32 @@ a {
   .series {
     display: none;
   }
+
+  .tb-left:has(.chapter-capsule:not([hidden]) .chapter-capsule-label:not([hidden])) .chapter-meta {
+    display: none;
+  }
+
+  .chapter-capsule {
+    flex-shrink: 0;
+    max-width: 100%;
+  }
+
+  .seg-label {
+    display: none;
+  }
+
+  .mode-seg .seg-btn {
+    min-width: 36px;
+    padding: 7px 9px;
+  }
+
+  .tb-right {
+    flex-shrink: 0;
+    gap: 6px;
+  }
 }
 
-@container reader (max-width: 760px) {
+@container reader (max-width: 820px) {
   .mr-app {
     --chrome-h: 100px;
   }
@@ -3235,6 +3270,7 @@ a {
   }
 
   .chapter-capsule {
+    flex-shrink: 1;
     min-width: 0;
     max-width: 100%;
     overflow: hidden;
