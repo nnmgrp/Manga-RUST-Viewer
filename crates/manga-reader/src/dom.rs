@@ -48,12 +48,41 @@ pub fn set_text(el: &HtmlElement, text: &str) {
     el.set_text_content(Some(text));
 }
 
-pub fn qs<T: JsCast>(root: &Element, selector: &str) -> T {
-    root.query_selector(selector)
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| panic!("missing element: {selector}"))
-        .unchecked_into()
+pub trait FallbackElement: JsCast {
+    fn detached_fallback() -> Self;
+}
+
+impl FallbackElement for HtmlElement {
+    fn detached_fallback() -> Self {
+        el("div", "")
+    }
+}
+
+impl FallbackElement for web_sys::HtmlInputElement {
+    fn detached_fallback() -> Self {
+        el("input", "").unchecked_into()
+    }
+}
+
+impl FallbackElement for web_sys::HtmlTextAreaElement {
+    fn detached_fallback() -> Self {
+        el("textarea", "").unchecked_into()
+    }
+}
+
+pub fn try_qs<T: JsCast>(root: &Element, selector: &str) -> Option<T> {
+    let found = root.query_selector(selector).ok().flatten()?;
+    found.dyn_into::<T>().ok()
+}
+
+pub fn qs<T: FallbackElement>(root: &Element, selector: &str) -> T {
+    if let Some(found) = try_qs::<T>(root, selector) {
+        return found;
+    }
+    web_sys::console::error_1(&JsValue::from_str(&format!(
+        "manga-reader: missing or unexpected element for selector '{selector}'"
+    )));
+    T::detached_fallback()
 }
 
 /// Один зарегистрированный слушатель. При удалении guard-а слушатель
