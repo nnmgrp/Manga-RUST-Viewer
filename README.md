@@ -1,5 +1,7 @@
 # Manga-RUST-Viewer
 
+**Встраиваемая веб-читалка манги и комиксов на Rust + WebAssembly:** один веб-компонент `<manga-reader>` для встройки на сайт или отдельная страница чтения.
+
 Веб-читалка манги и комиксов в виде одного встраиваемого веб-компонента `<manga-reader>`. Ядро написано на Rust и собрано в WebAssembly; стили и разметка изолированы в Shadow DOM, поэтому читалка не конфликтует с оформлением сайта. Проект для личного использования и интеграции на сайты: на странице достаточно тега `<manga-reader>` и одного сгенерированного модуля `embed.js` — рукописный JS не нужен. Читалку также можно открыть как самостоятельную страницу.
 
 Текущая версия — `0.2.3`.
@@ -193,6 +195,10 @@ cargo build --release -p demo-server               # target/release/demo-server
 - `demo/` — примеры встройки и демо-контент;
 - `docs/` — скриншоты для README;
 - `CHANGES.md`, `COMMENTS-CONTRACT.md` — журнал изменений и контракт комментариев.
+
+## Теги
+
+`rust`, `wasm`, `webassembly`, `manga`, `manga-reader`, `comic-reader`, `web-component`, `custom-element`, `shadow-dom`, `trunk`, `wasm-bindgen`, `embed`, `self-hosted`
 
 ## Лицензия
 
