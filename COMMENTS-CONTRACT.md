@@ -16,17 +16,34 @@
 прямо к нему и добавляет `/{id}` и суффиксы действий:
 
 ```text
-GET    {base}?chapter={id}&cursor=…        → {ok:true, data:{items:[Comment], nextCursor, canModerate?}}
-POST   {base}   {chapter, parentId?, text} → {ok:true, data:{comment: Comment, canModerate?}}
-DELETE {base}/{id}                          → {ok:true, data:{}}
-PUT    {base}/{id}/like                     → {ok:true, data:{likes, likedByMe}}
-PUT    {base}/{id}/pin                      → {ok:true, data:{pinned}}
-PUT    {base}/{id}/hide                     → {ok:true, data:{hidden, hiddenBy?, moderatedAt?}}
-PUT    {base}/{id}/restore                  → {ok:true, data:{hidden, moderatedAt?}}
-POST   {base}/{id}/report  {reason?}        → {ok:true, data:{reported: true}}
-Ошибки:                                     → {ok:false, error:{code, message}}
+GET    {base}?chapter={id}&cursor=…                       → {ok:true, data:{items:[Comment], nextCursor, canModerate?, supportsPages?, pageCounts?, chapterCount?}}
+GET    {base}?chapter={id}&page={n}&cursor=…              → {ok:true, data:{items:[Comment], nextCursor, canModerate?}}
+POST   {base}   {chapter, parentId?, text, page?}         → {ok:true, data:{comment: Comment, canModerate?}}
+DELETE {base}/{id}                                        → {ok:true, data:{}}
+PUT    {base}/{id}/like                                   → {ok:true, data:{likes, likedByMe}}
+PUT    {base}/{id}/pin                                    → {ok:true, data:{pinned}}
+PUT    {base}/{id}/hide                                   → {ok:true, data:{hidden, hiddenBy?, moderatedAt?}}
+PUT    {base}/{id}/restore                                → {ok:true, data:{hidden, moderatedAt?}}
+POST   {base}/{id}/report  {reason?}                      → {ok:true, data:{reported: true}}
+Ошибки:                                                   → {ok:false, error:{code, message}}
 
 ```
+
+### Страницы (`page`) — обратная совместимость
+
+* `GET {base}?chapter={id}&cursor=…` **без `page`** — комментарии к главе (`page IS NULL`).
+  Старый сервер без поддержки страниц продолжает работать как раньше. Новый сервер может
+  вернуть в `data` опциональные поля:
+  * `supportsPages?: boolean` — по умолчанию `false`; `true` включает вкладку «К странице»;
+  * `pageCounts?: { [pageNumber: string]: number }` — число комментариев к странице `"1"`, `"2"`, …;
+  * `chapterCount?: number` — число комментариев к главе.
+* `GET {base}?chapter={id}&page={n}&cursor=…` (`n >= 1`, 1-based) — комментарии к странице `n`;
+  курсорная пагинация в рамках `(chapter, page)`. На невалидный `page` (≤ 0, не число) сервер
+  отвечает `400 {ok:false, error:{code:"bad_request", message:"…"}}`.
+* `POST {base}` — опциональное поле `page?: number | null` (`1..N` — к странице; отсутствует
+  или `null` — к главе). `DELETE`, `like`, `pin`, `hide`, `restore`, `report` не меняются и
+  работают по `{id}`.
+* Поле `page?: number | null` добавлено в модель `Comment` (по умолчанию `null`).
 
 ### Авторизация и права модерации
 
@@ -48,9 +65,9 @@ POST   {base}/{id}/report  {reason?}        → {ok:true, data:{reported: true}}
 
 ## 3. Нормализованная модель `Comment`
 
-`id, author, authorId, avatar, text, time, likes, likedByMe, replies, pinned, deleted, hidden, hiddenBy, moderatedAt, createdAt, updatedAt`
+`id, author, authorId, avatar, text, time, likes, likedByMe, replies, pinned, deleted, hidden, hiddenBy, moderatedAt, createdAt, updatedAt, page`
 
-Поля `hidden`, `hiddenBy`, `moderatedAt` опциональны (`false` / `""` по умолчанию). Именно в эту схему адаптер перекладывает схему целевого сайта.
+Поля `hidden`, `hiddenBy`, `moderatedAt` опциональны (`false` / `""` по умолчанию), `page` — опционально (`number | null`, по умолчанию `null`). Именно в эту схему адаптер перекладывает схему целевого сайта.
 
 ## 4. Что делает адаптер (вариант 2 — для владельца)
 

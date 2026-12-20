@@ -5,7 +5,7 @@ mod feed;
 mod nav;
 mod render;
 
-use comments::{load_comments_api, post_comment_api};
+use comments::post_comment_api;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -605,6 +605,16 @@ pub struct ReaderApp {
     pub comments_sending: bool,
     /// Курсор следующей страницы комментариев API (`data.nextCursor`).
     pub comments_next_cursor: Option<String>,
+    /// Поддержка страниц сервером (`supportsPages`), по умолчанию false.
+    pub comments_supports_pages: bool,
+    /// Число комментариев по страницам (1-based) из `pageCounts`.
+    pub comments_page_counts: HashMap<usize, usize>,
+    /// Число комментариев к главе из `chapterCount`.
+    pub comments_chapter_count: Option<usize>,
+    /// Загруженный скоуп: None — ничего, Some(None) — глава, Some(Some(n)) — страница n.
+    pub comments_loaded_scope: Option<Option<usize>>,
+    /// Таймер отложенной догрузки комментариев страницы при листании.
+    pub comments_debounce_timer: Option<dom::TimeoutGuard>,
     /// Идёт ли дозагрузка следующей страницы комментариев.
     pub comments_loading_more: bool,
     /// id комментариев, для которых лайк сейчас выполняется
@@ -861,6 +871,11 @@ impl ReaderApp {
             my_author_id,
             comments_sending: false,
             comments_next_cursor: None,
+            comments_supports_pages: false,
+            comments_page_counts: HashMap::new(),
+            comments_chapter_count: None,
+            comments_loaded_scope: None,
+            comments_debounce_timer: None,
             comments_loading_more: false,
             comments_liking: HashSet::new(),
             host_comments_api,
@@ -1138,6 +1153,7 @@ impl ReaderApp {
                     self.confirm_comment_action = None;
                     self.comments_next_cursor = None;
                     self.comments_loading_more = false;
+                    self.reset_comments_scope_state();
                     if self.manifest.is_some()
                         && self.comments_enabled
                         && self.comments_api.is_some()
@@ -1176,6 +1192,7 @@ impl ReaderApp {
                     self.can_moderate = false;
                     self.open_comment_menu = None;
                     self.confirm_comment_action = None;
+                    self.reset_comments_scope_state();
                     if self.manifest.is_some()
                         && self.comments_enabled
                         && self.comments_api.is_some()
@@ -1237,7 +1254,12 @@ impl ReaderApp {
         self.comments_loading_more = false;
         self.comments_error = None;
         self.comments_url = None;
+        self.comments_debounce_timer = None;
         self.comments_req_token = self.comments_req_token.wrapping_add(1);
+        self.comments_supports_pages = false;
+        self.comments_page_counts.clear();
+        self.comments_chapter_count = None;
+        self.comments_loaded_scope = None;
         self.comments_api = self.host_comments_api.clone();
         self.comments_sending = false;
         self.comments_liking.clear();
@@ -2527,6 +2549,7 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
                         return;
                     };
                     app.comments_sending = true;
+                    app.comments_debounce_timer = None;
                     let _ = app.dom.cp_send.set_attribute("disabled", "");
                 }
                 let rc_inner = rc.clone();
@@ -2558,8 +2581,31 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
                                 if let Some(flag) = can_mod {
                                     app.can_moderate = flag;
                                 }
-                                app.comments.chapter.push(comment);
-                                app.sort_chapter_comments();
+                                let expected_page = if app.comments_supports_pages
+                                    && !app.is_page_tab_hidden()
+                                    && app.comments_tab == CommentsTab::Page
+                                {
+                                    Some(app.current_page + 1)
+                                } else {
+                                    None
+                                };
+                                let matches_scope = app.comments_loaded_scope
+                                    == Some(expected_page)
+                                    && comment.page == expected_page;
+                                if matches_scope {
+                                    app.comments.chapter.push(comment);
+                                    app.sort_chapter_comments();
+                                    if let Some(page) = expected_page {
+                                        if app.comments_chapter_count.is_some()
+                                            || !app.comments_page_counts.is_empty()
+                                        {
+                                            *app.comments_page_counts.entry(page).or_insert(0) += 1;
+                                        }
+                                    } else if let Some(count) = app.comments_chapter_count.as_mut()
+                                    {
+                                        *count = count.saturating_add(1);
+                                    }
+                                }
                                 app.rerender_comments_preserve_scroll();
                                 app.refresh_comments_ui();
                                 clear.set_value("");
@@ -3002,50 +3048,7 @@ fn normalize_opt_attr(value: &str) -> Option<String> {
     }
 }
 
-/// Запустить загрузку комментариев через API с инвалидацией устаревших
-/// запросов через `comments_req_token` (смена токена/главы).
+/// Запустить загрузку комментариев к главе через API (первый GET всегда без `page`).
 fn spawn_comments_load(rc: &Rc<RefCell<ReaderApp>>, api: String) {
-    let (req_token, load_token, auth) = {
-        let Ok(mut app) = rc.try_borrow_mut() else {
-            return;
-        };
-        app.comments_req_token = app.comments_req_token.wrapping_add(1);
-        app.comments_loading = true;
-        app.comments_loading_more = false;
-        app.comments_next_cursor = None;
-        app.comments_error = None;
-        app.comments_sending = false;
-        app.comments_liking.clear();
-        app.can_moderate = false;
-        app.open_comment_menu = None;
-        app.confirm_comment_action = None;
-        let _ = app.dom.cp_send.remove_attribute("disabled");
-        app.refresh_comments_ui();
-        (
-            app.comments_req_token,
-            app.load_token,
-            app.comments_api_auth(),
-        )
-    };
-    let rc_inner = rc.clone();
-    spawn_local(async move {
-        let result = load_comments_api(&rc_inner, &api, auth, None).await;
-        if let Ok(mut app) = rc_inner.try_borrow_mut() {
-            if app.load_token != load_token || app.comments_req_token != req_token {
-                return;
-            }
-            match result {
-                Ok(loaded) => {
-                    app.can_moderate = loaded.can_moderate;
-                    app.comments_next_cursor = loaded.next_cursor;
-                    app.apply_comments(Ok(loaded.data));
-                }
-                Err(err) => {
-                    app.can_moderate = false;
-                    app.comments_next_cursor = None;
-                    app.apply_comments(Err(err));
-                }
-            }
-        }
-    });
+    comments::spawn_comments_scope_load(rc, api, None);
 }

@@ -28,6 +28,7 @@ struct MockComment {
     created_at: String,
     updated_at: String,
     replies: u32,
+    page: Option<usize>,
 }
 
 static COMMENTS: LazyLock<Mutex<Vec<MockComment>>> = LazyLock::new(seed_comments);
@@ -79,6 +80,7 @@ fn seed_comments() -> Mutex<Vec<MockComment>> {
             created_at: "2026-12-16T10:00:00Z".into(),
             updated_at: "2026-12-16T10:00:00Z".into(),
             replies: 2,
+            page: None,
         },
         MockComment {
             id: "c2".into(),
@@ -96,6 +98,7 @@ fn seed_comments() -> Mutex<Vec<MockComment>> {
             created_at: "2026-12-17T12:30:00Z".into(),
             updated_at: "2026-12-17T12:30:00Z".into(),
             replies: 0,
+            page: None,
         },
         MockComment {
             id: "c4".into(),
@@ -113,6 +116,7 @@ fn seed_comments() -> Mutex<Vec<MockComment>> {
             created_at: "2026-12-17T17:45:00Z".into(),
             updated_at: "2026-12-17T18:00:00Z".into(),
             replies: 0,
+            page: None,
         },
         MockComment {
             id: "c3".into(),
@@ -130,6 +134,61 @@ fn seed_comments() -> Mutex<Vec<MockComment>> {
             created_at: "2026-12-15T08:00:00Z".into(),
             updated_at: "2026-12-15T08:00:00Z".into(),
             replies: 0,
+            page: None,
+        },
+        MockComment {
+            id: "c5".into(),
+            author: "Кирилл".into(),
+            author_id: "k1".into(),
+            text: "На первой странице отличный кадр!".into(),
+            likes: 3,
+            liked_by_me: false,
+            pinned: false,
+            deleted: false,
+            hidden: false,
+            hidden_by: String::new(),
+            moderated_at: String::new(),
+            time: "вчера".into(),
+            created_at: "2026-12-17T13:00:00Z".into(),
+            updated_at: "2026-12-17T13:00:00Z".into(),
+            replies: 0,
+            page: Some(1),
+        },
+        MockComment {
+            id: "c6".into(),
+            author: "Аня".into(),
+            author_id: "a2".into(),
+            text: "Согласна, очень атмосферно.".into(),
+            likes: 1,
+            liked_by_me: false,
+            pinned: false,
+            deleted: false,
+            hidden: false,
+            hidden_by: String::new(),
+            moderated_at: String::new(),
+            time: "вчера".into(),
+            created_at: "2026-12-17T13:10:00Z".into(),
+            updated_at: "2026-12-17T13:10:00Z".into(),
+            replies: 0,
+            page: Some(1),
+        },
+        MockComment {
+            id: "c7".into(),
+            author: "Игорь".into(),
+            author_id: "i4".into(),
+            text: "Вторая страница — лучший разворот главы.".into(),
+            likes: 2,
+            liked_by_me: false,
+            pinned: false,
+            deleted: false,
+            hidden: false,
+            hidden_by: String::new(),
+            moderated_at: String::new(),
+            time: "вчера".into(),
+            created_at: "2026-12-17T14:00:00Z".into(),
+            updated_at: "2026-12-17T14:00:00Z".into(),
+            replies: 0,
+            page: Some(2),
         },
     ])
 }
@@ -527,9 +586,37 @@ fn handle_api(
 
     match method {
         "GET" => {
+            let page_filter = match query_param(raw_target, "page") {
+                None => None,
+                Some(raw) => match raw.trim().parse::<usize>() {
+                    Ok(page) if page >= 1 => Some(page),
+                    _ => {
+                        return respond(
+                            stream,
+                            400,
+                            "Bad Request",
+                            &serde_json::json!({ "ok": false, "error": { "code": "bad_request", "message": "Некорректный номер страницы" } }),
+                        )
+                        .map(|_| true)
+                    }
+                },
+            };
             let store = COMMENTS.lock().unwrap();
+            let mut page_count_map = std::collections::BTreeMap::<usize, usize>::new();
+            let mut chapter_count = 0usize;
+            for comment in store.iter().filter(|c| !c.deleted) {
+                match comment.page {
+                    Some(page) => *page_count_map.entry(page).or_insert(0) += 1,
+                    None => chapter_count += 1,
+                }
+            }
+            let mut page_counts = serde_json::Map::new();
+            for (page, count) in page_count_map {
+                page_counts.insert(page.to_string(), serde_json::Value::from(count));
+            }
             let mut items: Vec<MockComment> = store
                 .iter()
+                .filter(|c| c.page == page_filter)
                 .cloned()
                 .map(|mut c| {
                     // Обычным читателям текст скрытого комментария по сети не отдаём.
@@ -558,7 +645,10 @@ fn handle_api(
                 "data": {
                     "items": page_items,
                     "nextCursor": next_cursor,
-                    "canModerate": user.can_moderate
+                    "canModerate": user.can_moderate,
+                    "supportsPages": true,
+                    "pageCounts": page_counts,
+                    "chapterCount": chapter_count
                 }
             });
             respond(stream, 200, "OK", &payload)
@@ -663,6 +753,21 @@ fn handle_api(
             } else {
                 user.author.clone()
             };
+            let page = match parsed.get("page") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(value) => match value.as_u64() {
+                    Some(page) if page >= 1 => Some(page as usize),
+                    _ => {
+                        return respond(
+                            stream,
+                            400,
+                            "Bad Request",
+                            &serde_json::json!({ "ok": false, "error": { "code": "bad_request", "message": "Некорректный номер страницы" } }),
+                        )
+                        .map(|_| true)
+                    }
+                },
+            };
             let mut store = COMMENTS.lock().unwrap();
             let next_id = store.len() + 1000;
             let comment = MockComment {
@@ -681,6 +786,7 @@ fn handle_api(
                 created_at: now_iso(),
                 updated_at: now_iso(),
                 replies: 0,
+                page,
             };
             store.push(comment.clone());
             drop(store);

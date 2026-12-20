@@ -2,12 +2,137 @@ use super::*;
 use crate::dom::{button, div, set_class, set_hidden, set_text, span};
 
 impl ReaderApp {
+    pub fn is_page_tab_hidden(&self) -> bool {
+        let api_blocks_pages = self.comments_api.is_some() && !self.comments_supports_pages;
+        api_blocks_pages || (self.mode == Mode::Feed && self.is_flow_layout())
+    }
+
     pub fn effective_comments_tab(&self) -> CommentsTab {
-        if self.comments_api.is_some() || (self.mode == Mode::Feed && self.is_flow_layout()) {
+        if self.is_page_tab_hidden() {
             CommentsTab::Chapter
         } else {
             self.comments_tab
         }
+    }
+
+    pub(crate) fn current_chapter_id(&self) -> String {
+        self.manifest
+            .as_ref()
+            .and_then(|m| (!m.id.is_empty()).then(|| m.id.clone()))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn desired_comments_scope(&self) -> Option<usize> {
+        if self.comments_supports_pages
+            && !self.is_page_tab_hidden()
+            && self.effective_comments_tab() == CommentsTab::Page
+        {
+            Some(self.current_page + 1)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn reset_comments_scope_state(&mut self) {
+        self.comments_debounce_timer = None;
+        self.comments_req_token = self.comments_req_token.wrapping_add(1);
+        self.comments_supports_pages = false;
+        self.comments_page_counts.clear();
+        self.comments_chapter_count = None;
+        self.comments_loaded_scope = None;
+    }
+
+    fn invalidate_comments_scope(&mut self) {
+        self.comments_req_token = self.comments_req_token.wrapping_add(1);
+        self.comments = CommentsData::default();
+        self.comments_next_cursor = None;
+        self.comments_loading_more = false;
+        self.comments_error = None;
+        self.comments_loaded = false;
+        self.comments_loading = true;
+        self.comments_loaded_scope = None;
+        self.open_comment_menu = None;
+        self.confirm_comment_action = None;
+        self.can_moderate = false;
+        self.comments_liking.clear();
+    }
+
+    fn queue_comments_scope_load(&mut self, scope: Option<usize>) {
+        let Some(api) = self.comments_api.clone() else {
+            return;
+        };
+        let weak = self.self_ref.clone();
+        spawn_local(async move {
+            let Some(rc) = weak.upgrade() else {
+                return;
+            };
+            spawn_comments_scope_load(&rc, api, scope);
+        });
+    }
+
+    fn ensure_comments_scope_loaded(&mut self, scope: Option<usize>) {
+        self.comments_debounce_timer = None;
+        if self.comments_api.is_none() {
+            return;
+        }
+        if self.comments_loaded_scope == Some(scope)
+            && (self.comments_loaded || self.comments_loading)
+        {
+            return;
+        }
+        self.invalidate_comments_scope();
+        self.queue_comments_scope_load(scope);
+    }
+
+    fn schedule_comments_page_load(&mut self) {
+        self.comments_debounce_timer = None;
+        if self.comments_api.is_none()
+            || !self.comments_open
+            || !self.comments_supports_pages
+            || self.is_page_tab_hidden()
+            || self.effective_comments_tab() != CommentsTab::Page
+        {
+            return;
+        }
+        let page = self.current_page + 1;
+        if self.comments_loaded_scope == Some(Some(page))
+            && (self.comments_loaded || self.comments_loading)
+        {
+            return;
+        }
+        self.invalidate_comments_scope();
+        if self.mode != Mode::Double {
+            self.render_comments_list();
+        }
+        let chapter_id = self.current_chapter_id();
+        let token = self.comments_req_token;
+        let weak = self.self_ref.clone();
+        self.comments_debounce_timer = dom::TimeoutGuard::new(280, move || {
+            let Some(rc) = weak.upgrade() else {
+                return;
+            };
+            let start = {
+                let Ok(mut app) = rc.try_borrow_mut() else {
+                    return;
+                };
+                if app.comments_req_token != token
+                    || !app.comments_open
+                    || app.comments_api.is_none()
+                    || !app.comments_supports_pages
+                    || app.is_page_tab_hidden()
+                    || app.effective_comments_tab() != CommentsTab::Page
+                    || app.current_page + 1 != page
+                    || app.current_chapter_id() != chapter_id
+                {
+                    return;
+                }
+                let Some(api) = app.comments_api.clone() else {
+                    return;
+                };
+                begin_comments_scope_load(&mut app, api, Some(page))
+            };
+            spawn_comments_scope_load_with_start(&rc, start);
+        });
     }
 
     pub fn reset_comments_dom(&mut self) {
@@ -76,6 +201,7 @@ impl ReaderApp {
         if self.is_flow_layout() {
             if !open {
                 self.comments_open = false;
+                self.comments_debounce_timer = None;
                 self.refresh_shell_classes();
                 self.persist();
                 if self.mode == Mode::Feed {
@@ -87,11 +213,16 @@ impl ReaderApp {
                 return;
             }
             self.comments_open = true;
+            self.comments_debounce_timer = None;
             self.refresh_shell_classes();
             self.persist();
             if self.comments_tab == CommentsTab::Page {
                 self.comments_thread_page = self.current_page;
                 self.pending_page = None;
+            }
+            if self.comments_api.is_some() {
+                let scope = self.desired_comments_scope();
+                self.ensure_comments_scope_loaded(scope);
             }
             self.render_comments_list();
             self.refresh_controls();
@@ -101,17 +232,23 @@ impl ReaderApp {
         if !open {
             self.save_comments_scroll();
             self.comments_open = false;
+            self.comments_debounce_timer = None;
             self.refresh_shell_classes();
             self.persist();
             self.refresh_controls();
             return;
         }
         self.comments_open = true;
+        self.comments_debounce_timer = None;
         self.refresh_shell_classes();
         self.persist();
         if self.comments_tab == CommentsTab::Page {
             self.comments_thread_page = self.current_page;
             self.pending_page = None;
+        }
+        if self.comments_api.is_some() {
+            let scope = self.desired_comments_scope();
+            self.ensure_comments_scope_loaded(scope);
         }
         self.render_comments_list();
         let top = if self.comments_loaded {
@@ -141,7 +278,12 @@ impl ReaderApp {
                 self.comments_thread_page = self.current_page;
             }
             self.pending_page = None;
+            self.comments_debounce_timer = None;
             self.persist();
+            if self.comments_open && self.comments_api.is_some() {
+                let scope = self.desired_comments_scope();
+                self.ensure_comments_scope_loaded(scope);
+            }
             if self.comments_open {
                 self.render_comments_list();
             }
@@ -155,7 +297,12 @@ impl ReaderApp {
             self.comments_thread_page = self.current_page;
         }
         self.pending_page = None;
+        self.comments_debounce_timer = None;
         self.persist();
+        if self.comments_open && self.mode != Mode::Double && self.comments_api.is_some() {
+            let scope = self.desired_comments_scope();
+            self.ensure_comments_scope_loaded(scope);
+        }
         if self.comments_open && self.mode != Mode::Double {
             self.render_comments_list();
             let top = if self.comments_loaded {
@@ -197,6 +344,34 @@ impl ReaderApp {
     }
 
     pub fn sync_comments_to_current_page(&mut self, restore_saved: bool) {
+        if self.comments_api.is_some() {
+            if self.comments_tab == CommentsTab::Page {
+                self.comments_thread_page = self.current_page;
+            }
+            self.pending_page = None;
+            self.comments_debounce_timer = None;
+            if self.comments_open && self.mode != Mode::Double {
+                let scope = self.desired_comments_scope();
+                self.ensure_comments_scope_loaded(scope);
+                self.render_comments_list();
+                if !self.is_flow_layout() {
+                    let top = if self.comments_loaded
+                        && restore_saved
+                        && self.effective_comments_tab() == CommentsTab::Page
+                    {
+                        *self
+                            .comments_scroll_mem
+                            .get(&self.comments_thread_page)
+                            .unwrap_or(&0)
+                    } else {
+                        0
+                    };
+                    self.dom.cp_scroll.set_scroll_top(top.max(0));
+                }
+            }
+            self.refresh_comments_ui();
+            return;
+        }
         if self.is_flow_layout() {
             let target = self.current_page;
             if self.comments_tab == CommentsTab::Page {
@@ -292,6 +467,19 @@ impl ReaderApp {
             }
             return;
         }
+        if self.comments_api.is_some()
+            && self.comments_tab == CommentsTab::Page
+            && self.comments_supports_pages
+            && !self.is_page_tab_hidden()
+        {
+            self.comments_thread_page = new;
+            self.pending_page = None;
+            if self.comments_open {
+                self.schedule_comments_page_load();
+            }
+            self.refresh_comments_ui();
+            return;
+        }
         if let Some(st) = state {
             if st.reading_comments {
                 self.restore_flow_anchor(st);
@@ -327,6 +515,29 @@ impl ReaderApp {
     }
 
     pub fn on_page_changed(&mut self, _old: usize, new: usize) {
+        if self.comments_api.is_some() {
+            if self.mode == Mode::Double {
+                self.comments_thread_page = new;
+                self.pending_page = None;
+                self.refresh_comments_ui();
+                return;
+            }
+            if self.comments_tab == CommentsTab::Page {
+                self.comments_thread_page = new;
+                self.pending_page = None;
+                if self.comments_open
+                    && self.comments_supports_pages
+                    && !self.is_page_tab_hidden()
+                    && self.effective_comments_tab() == CommentsTab::Page
+                {
+                    self.schedule_comments_page_load();
+                }
+            } else {
+                self.pending_page = None;
+            }
+            self.refresh_comments_ui();
+            return;
+        }
         if self.is_flow_layout() {
             if self.mode == Mode::Feed
                 && self.comments_tab == CommentsTab::Page
@@ -442,6 +653,11 @@ impl ReaderApp {
         self.comments_loading_more = false;
         self.comments_loaded = true;
         self.comments_error = None;
+        self.comments_debounce_timer = None;
+        self.comments_supports_pages = false;
+        self.comments_page_counts.clear();
+        self.comments_chapter_count = None;
+        self.comments_loaded_scope = None;
         if self.comments_open && self.mode != Mode::Double {
             self.render_comments_list();
         }
@@ -497,8 +713,7 @@ impl ReaderApp {
         set_hidden(&self.dom.comments_toggle, !self.comments_enabled);
         let compose_available = self.comments_enabled && self.comments_api.is_some();
         set_hidden(&self.dom.cp_compose, !compose_available);
-        let page_tab_hidden =
-            self.comments_api.is_some() || (self.mode == Mode::Feed && self.is_flow_layout());
+        let page_tab_hidden = self.is_page_tab_hidden();
         let page_tab_hidden_changed = self.comments_page_tab_hidden != page_tab_hidden;
         self.comments_page_tab_hidden = page_tab_hidden;
         set_hidden(&self.dom.cp_tabs_wrap, page_tab_hidden);
@@ -513,7 +728,12 @@ impl ReaderApp {
             let _ = btn.set_attribute("aria-selected", if active { "true" } else { "false" });
         }
 
-        let badge_count = if !self.comments_loaded {
+        let has_api_counts = self.comments_api.is_some()
+            && (self.comments_chapter_count.is_some() || !self.comments_page_counts.is_empty());
+        let badge_count = if has_api_counts {
+            self.comments_chapter_count.unwrap_or(0)
+                + self.comments_page_counts.values().sum::<usize>()
+        } else if !self.comments_loaded {
             0
         } else if self.comments_api.is_some() {
             self.comments.chapter.len()
@@ -547,14 +767,38 @@ impl ReaderApp {
         } else if let Some(err) = &self.comments_error {
             let _ = err;
             ("0".to_string(), "Комментарии недоступны".to_string())
+        } else if self.comments_api.is_some() {
+            if self.effective_comments_tab() == CommentsTab::Page {
+                let page = self.current_page + 1;
+                let loaded = self.comments.chapter.len();
+                let total = match self.comments_page_counts.get(&page).copied() {
+                    Some(count) => count.to_string(),
+                    None => {
+                        if self.comments_next_cursor.is_some() {
+                            format!("{loaded}+")
+                        } else {
+                            loaded.to_string()
+                        }
+                    }
+                };
+                (total, format!("Страница {page}"))
+            } else {
+                let loaded = self.comments.chapter.len();
+                let total = match self.comments_chapter_count {
+                    Some(count) => count.to_string(),
+                    None => {
+                        if self.comments_next_cursor.is_some() {
+                            format!("{loaded}+")
+                        } else {
+                            loaded.to_string()
+                        }
+                    }
+                };
+                (total, "Комментарии к главе".to_string())
+            }
         } else if self.effective_comments_tab() == CommentsTab::Chapter {
             let count = self.comments.chapter.len();
-            let total = if self.comments_api.is_some() && self.comments_next_cursor.is_some() {
-                format!("{count}+")
-            } else {
-                count.to_string()
-            };
-            (total, "Комментарии к главе".to_string())
+            (count.to_string(), "Комментарии к главе".to_string())
         } else {
             (
                 self.comments
@@ -616,9 +860,13 @@ impl ReaderApp {
             return;
         }
 
-        let comments: Vec<Comment> = match self.effective_comments_tab() {
-            CommentsTab::Chapter => self.comments.chapter.clone(),
-            CommentsTab::Page => self.comments.for_page(self.comments_thread_page).to_vec(),
+        let comments: Vec<Comment> = if self.comments_api.is_some() {
+            self.comments.chapter.clone()
+        } else {
+            match self.effective_comments_tab() {
+                CommentsTab::Chapter => self.comments.chapter.clone(),
+                CommentsTab::Page => self.comments.for_page(self.comments_thread_page).to_vec(),
+            }
         };
         if comments.is_empty() {
             let empty = div("cp-empty");
@@ -629,19 +877,22 @@ impl ReaderApp {
             match self.effective_comments_tab() {
                 CommentsTab::Page => {
                     set_text(&title, "Пока тихо");
+                    let page_num = if self.comments_api.is_some() {
+                        self.current_page + 1
+                    } else {
+                        self.comments_thread_page + 1
+                    };
                     set_text(
                         &text,
                         &format!(
                             "К странице {} ещё никто не написал. Комментарии появятся здесь, как только читатели начнут обсуждение.",
-                            self.comments_thread_page + 1
+                            page_num
                         ),
                     );
                 }
                 CommentsTab::Chapter => {
                     set_text(&title, "Обсуждение главы пустое");
-                    let page_tab_hidden = self.comments_api.is_some()
-                        || (self.mode == Mode::Feed && self.is_flow_layout());
-                    if page_tab_hidden {
+                    if self.is_page_tab_hidden() {
                         set_text(&text, "Пока нет комментариев к этой главе. Будьте первым!");
                     } else {
                         set_text(
@@ -1196,16 +1447,43 @@ impl ReaderApp {
                                                         return;
                                                     }
                                                     app.comments_liking.remove(&del_key);
+                                                    let mut deleted_page: Option<Option<usize>> =
+                                                        None;
                                                     if let Some(item) = app
                                                         .comments
                                                         .chapter
                                                         .iter_mut()
                                                         .find(|c| c.id == comment_id)
                                                     {
+                                                        if !item.deleted {
+                                                            deleted_page = Some(item.page);
+                                                        }
                                                         item.deleted = true;
                                                         item.pinned = false;
                                                         item.hidden = false;
                                                         item.liked_by_me = false;
+                                                    }
+                                                    if let Some(page) = deleted_page {
+                                                        match page {
+                                                            Some(n) => {
+                                                                if let Some(count) = app
+                                                                    .comments_page_counts
+                                                                    .get_mut(&n)
+                                                                {
+                                                                    *count =
+                                                                        count.saturating_sub(1);
+                                                                }
+                                                            }
+                                                            None => {
+                                                                if let Some(count) = app
+                                                                    .comments_chapter_count
+                                                                    .as_mut()
+                                                                {
+                                                                    *count =
+                                                                        count.saturating_sub(1);
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                     app.sort_chapter_comments();
                                                     app.rerender_comments_preserve_scroll();
@@ -1417,10 +1695,7 @@ impl ReaderApp {
             let _ = self.dom.cp_list.append_child(&card);
         }
 
-        if self.effective_comments_tab() == CommentsTab::Chapter
-            && api_base.is_some()
-            && self.comments_next_cursor.is_some()
-        {
+        if api_base.is_some() && self.comments_next_cursor.is_some() {
             let more_btn = button("cp-load-more");
             if self.comments_loading_more {
                 set_text(&more_btn, "Загрузка…");
@@ -1504,26 +1779,27 @@ pub(crate) struct CommentsApiLoaded {
     pub data: CommentsData,
     pub next_cursor: Option<String>,
     pub can_moderate: bool,
+    pub supports_pages: Option<bool>,
+    pub page_counts: Option<HashMap<usize, usize>>,
+    pub chapter_count: Option<usize>,
 }
 
 /// Загрузить страницу комментариев через API.
-/// Контракт: GET {base}?chapter={chapterId}&cursor=… → {ok, data:{items, nextCursor, canModerate?}}.
+/// Контракт: GET {base}?chapter={chapterId}[&page={n}][&cursor=…] → {ok, data:{…}}.
 pub(crate) async fn load_comments_api(
     rc: &Rc<RefCell<ReaderApp>>,
     api_base: &str,
     auth: ApiAuth,
     cursor: Option<&str>,
+    page: Option<usize>,
 ) -> Result<CommentsApiLoaded, String> {
     let chapter_id = {
         let app = rc
             .try_borrow()
             .map_err(|_| "Приложение занято".to_string())?;
-        app.manifest
-            .as_ref()
-            .and_then(|m| (!m.id.is_empty()).then(|| m.id.clone()))
-            .unwrap_or_default()
+        app.current_chapter_id()
     };
-    let url = build_comments_list_url(api_base, &chapter_id, cursor);
+    let url = build_comments_list_url(api_base, &chapter_id, page, cursor);
     let text = api_request(&url, "GET", &auth, None).await?;
     parse_api_page(&text)
 }
@@ -1544,15 +1820,190 @@ fn parse_api_page(text: &str) -> Result<CommentsApiLoaded, String> {
         .next_cursor
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    let page_counts = page.data.page_counts.map(|counts| {
+        counts
+            .into_iter()
+            .filter_map(|(key, count)| {
+                key.trim()
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|n| *n >= 1)
+                    .map(|n| (n, count))
+            })
+            .collect()
+    });
     Ok(CommentsApiLoaded {
         data,
         next_cursor,
         can_moderate: page.data.can_moderate,
+        supports_pages: page.data.supports_pages,
+        page_counts,
+        chapter_count: page.data.chapter_count,
     })
 }
 
+struct ScopeLoadStart {
+    api: String,
+    auth: ApiAuth,
+    scope: Option<usize>,
+    chapter_id: String,
+    req_token: u32,
+    load_token: u32,
+}
+
+fn begin_comments_scope_load(
+    app: &mut ReaderApp,
+    api: String,
+    scope: Option<usize>,
+) -> ScopeLoadStart {
+    if app.comments_loaded_scope != Some(scope) {
+        app.comments = CommentsData::default();
+        app.comments_next_cursor = None;
+    }
+    app.comments_req_token = app.comments_req_token.wrapping_add(1);
+    app.comments_loading = true;
+    app.comments_loading_more = false;
+    app.comments_loaded = false;
+    app.comments_error = None;
+    app.comments_sending = false;
+    app.comments_liking.clear();
+    app.can_moderate = false;
+    app.open_comment_menu = None;
+    app.confirm_comment_action = None;
+    app.comments_loaded_scope = Some(scope);
+    let _ = app.dom.cp_send.remove_attribute("disabled");
+    if app.comments_open && app.mode != Mode::Double {
+        app.render_comments_list();
+    }
+    app.refresh_comments_ui();
+    ScopeLoadStart {
+        api,
+        auth: app.comments_api_auth(),
+        scope,
+        chapter_id: app.current_chapter_id(),
+        req_token: app.comments_req_token,
+        load_token: app.load_token,
+    }
+}
+
+fn spawn_comments_scope_load_with_start(rc: &Rc<RefCell<ReaderApp>>, start: ScopeLoadStart) {
+    let ScopeLoadStart {
+        api,
+        auth,
+        scope,
+        chapter_id,
+        req_token,
+        load_token,
+    } = start;
+    let rc_inner = rc.clone();
+    spawn_local(async move {
+        let result = load_comments_api(&rc_inner, &api, auth, None, scope).await;
+        let follow_page = {
+            let Ok(mut app) = rc_inner.try_borrow_mut() else {
+                return;
+            };
+            if app.comments_req_token != req_token
+                || app.load_token != load_token
+                || app.current_chapter_id() != chapter_id
+            {
+                return;
+            }
+            let succeeded = result.is_ok();
+            app.apply_api_comments_result(scope, result);
+            if succeeded
+                && scope.is_none()
+                && app.comments_supports_pages
+                && !app.is_page_tab_hidden()
+                && app.comments_tab == CommentsTab::Page
+            {
+                Some(app.current_page + 1)
+            } else {
+                None
+            }
+        };
+        if let Some(page) = follow_page {
+            spawn_comments_scope_load(&rc_inner, api, Some(page));
+        }
+    });
+}
+
+pub(crate) fn spawn_comments_scope_load(
+    rc: &Rc<RefCell<ReaderApp>>,
+    api: String,
+    scope: Option<usize>,
+) {
+    let start = {
+        let Ok(mut app) = rc.try_borrow_mut() else {
+            return;
+        };
+        begin_comments_scope_load(&mut app, api, scope)
+    };
+    spawn_comments_scope_load_with_start(rc, start);
+}
+
+impl ReaderApp {
+    pub(crate) fn apply_api_comments_result(
+        &mut self,
+        scope: Option<usize>,
+        result: Result<CommentsApiLoaded, String>,
+    ) {
+        self.comments_loading = false;
+        self.comments_loading_more = false;
+        self.comments_loaded = true;
+        self.open_comment_menu = None;
+        self.confirm_comment_action = None;
+        match result {
+            Ok(loaded) => {
+                self.can_moderate = loaded.can_moderate;
+                if let Some(supported) = loaded.supports_pages {
+                    self.comments_supports_pages = supported;
+                } else if scope.is_none() {
+                    self.comments_supports_pages = false;
+                }
+                if let Some(counts) = loaded.page_counts {
+                    self.comments_page_counts = counts;
+                }
+                if let Some(count) = loaded.chapter_count {
+                    self.comments_chapter_count = Some(count);
+                }
+                self.comments_next_cursor = loaded.next_cursor;
+                self.comments = loaded.data;
+                self.sort_chapter_comments();
+                self.comments_error = None;
+                self.comments_loaded_scope = Some(scope);
+            }
+            Err(err) => {
+                self.can_moderate = false;
+                self.comments_next_cursor = None;
+                self.comments = CommentsData::default();
+                self.comments_error = Some(err);
+                self.comments_loaded_scope = None;
+            }
+        }
+        if self.effective_comments_tab() == CommentsTab::Page && self.pending_page.is_none() {
+            self.comments_thread_page = self.current_page;
+        }
+        if self.comments_open && self.mode != Mode::Double {
+            self.render_comments_list();
+            if !self.is_flow_layout() {
+                let top = if self.effective_comments_tab() == CommentsTab::Page {
+                    *self
+                        .comments_scroll_mem
+                        .get(&self.comments_thread_page)
+                        .unwrap_or(&0)
+                } else {
+                    self.chapter_scroll
+                };
+                self.dom.cp_scroll.set_scroll_top(top.max(0));
+            }
+        }
+        self.refresh_controls();
+        self.refresh_comments_ui();
+    }
+}
+
 fn spawn_comments_load_more(rc: &Rc<RefCell<ReaderApp>>) {
-    let (api, cursor, auth, load_token, req_token) = {
+    let (api, cursor, scope, auth, load_token, req_token, chapter_id) = {
         let Ok(mut app) = rc.try_borrow_mut() else {
             return;
         };
@@ -1565,27 +2016,45 @@ fn spawn_comments_load_more(rc: &Rc<RefCell<ReaderApp>>) {
         let Some(cursor) = app.comments_next_cursor.clone() else {
             return;
         };
+        let Some(scope) = app.comments_loaded_scope else {
+            return;
+        };
+        app.comments_debounce_timer = None;
         app.comments_loading_more = true;
         app.rerender_comments_preserve_scroll();
         (
             api,
             cursor,
+            scope,
             app.comments_api_auth(),
             app.load_token,
             app.comments_req_token,
+            app.current_chapter_id(),
         )
     };
     let rc_inner = rc.clone();
     spawn_local(async move {
-        let result = load_comments_api(&rc_inner, &api, auth, Some(&cursor)).await;
+        let result = load_comments_api(&rc_inner, &api, auth, Some(&cursor), scope).await;
         if let Ok(mut app) = rc_inner.try_borrow_mut() {
-            if app.load_token != load_token || app.comments_req_token != req_token {
+            if app.load_token != load_token
+                || app.comments_req_token != req_token
+                || app.current_chapter_id() != chapter_id
+            {
                 return;
             }
             app.comments_loading_more = false;
             match result {
                 Ok(loaded) => {
                     app.can_moderate = loaded.can_moderate;
+                    if let Some(supported) = loaded.supports_pages {
+                        app.comments_supports_pages = supported;
+                    }
+                    if let Some(counts) = loaded.page_counts {
+                        app.comments_page_counts = counts;
+                    }
+                    if let Some(count) = loaded.chapter_count {
+                        app.comments_chapter_count = Some(count);
+                    }
                     // Защита от зацикливания, если сервер вернул тот же самый курсор.
                     app.comments_next_cursor = loaded.next_cursor.filter(|next| next != &cursor);
                     for item in loaded.data.chapter {
@@ -1626,7 +2095,12 @@ fn encode_segment(value: &str) -> String {
     String::from(js_sys::encode_uri_component(value))
 }
 
-fn build_comments_list_url(api_base: &str, chapter_id: &str, cursor: Option<&str>) -> String {
+fn build_comments_list_url(
+    api_base: &str,
+    chapter_id: &str,
+    page: Option<usize>,
+    cursor: Option<&str>,
+) -> String {
     let (base_and_query, fragment) = match api_base.split_once('#') {
         Some((b, f)) => (b, Some(f)),
         None => (api_base, None),
@@ -1638,6 +2112,12 @@ fn build_comments_list_url(api_base: &str, chapter_id: &str, cursor: Option<&str
         has_query = true;
         out.push_str("chapter=");
         out.push_str(&encode_segment(chapter_id));
+    }
+    if let Some(page) = page {
+        out.push(if has_query { '&' } else { '?' });
+        has_query = true;
+        out.push_str("page=");
+        out.push_str(&page.to_string());
     }
     if let Some(cur) = cursor.map(str::trim).filter(|s| !s.is_empty()) {
         out.push(if has_query { '&' } else { '?' });
@@ -1748,12 +2228,20 @@ async fn api_request(
     Ok(text_value.as_string().unwrap_or_default())
 }
 
-/// POST комментария: {base} {chapter, parentId?, text} → {ok, data:{comment, canModerate?}}.
+#[derive(serde::Serialize)]
+struct PostCommentBody<'a> {
+    chapter: &'a str,
+    text: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    page: Option<usize>,
+}
+
+/// POST комментария: {base} {chapter, parentId?, text, page?} → {ok, data:{comment, canModerate?}}.
 pub(crate) async fn post_comment_api(
     rc: &Rc<RefCell<ReaderApp>>,
     text: &str,
 ) -> Result<(Comment, Option<bool>), String> {
-    let (api_base, auth, chapter_id) = {
+    let (api_base, auth, chapter_id, page) = {
         let app = rc
             .try_borrow()
             .map_err(|_| "Приложение занято".to_string())?;
@@ -1761,18 +2249,23 @@ pub(crate) async fn post_comment_api(
             .comments_api
             .clone()
             .ok_or_else(|| "commentsApi не настроен".to_string())?;
-        let chapter_id = app
-            .manifest
-            .as_ref()
-            .and_then(|m| (!m.id.is_empty()).then(|| m.id.clone()))
-            .unwrap_or_default();
-        (api, app.comments_api_auth(), chapter_id)
+        let chapter_id = app.current_chapter_id();
+        let page = if app.comments_supports_pages
+            && !app.is_page_tab_hidden()
+            && app.comments_tab == CommentsTab::Page
+        {
+            Some(app.current_page + 1)
+        } else {
+            None
+        };
+        (api, app.comments_api_auth(), chapter_id, page)
     };
-    let body = serde_json::json!({
-        "chapter": chapter_id,
-        "text": text,
+    let body = serde_json::to_string(&PostCommentBody {
+        chapter: &chapter_id,
+        text,
+        page,
     })
-    .to_string();
+    .map_err(|e| format!("Ошибка сериализации POST: {e}"))?;
     let text = api_request(&api_base, "POST", &auth, Some(&body)).await?;
     let parsed: CommentsApiMutation =
         serde_json::from_str(&text).map_err(|e| format!("Ошибка JSON ответа на POST: {e}"))?;

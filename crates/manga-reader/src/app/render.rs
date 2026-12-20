@@ -337,6 +337,12 @@ impl ReaderApp {
         self.comments_sending = false;
         self.comments_next_cursor = None;
         self.comments_loading_more = false;
+        self.comments_debounce_timer = None;
+        self.comments_req_token = self.comments_req_token.wrapping_add(1);
+        self.comments_supports_pages = false;
+        self.comments_page_counts.clear();
+        self.comments_chapter_count = None;
+        self.comments_loaded_scope = None;
         self.comments_liking.clear();
         self.can_moderate = false;
         self.open_comment_menu = None;

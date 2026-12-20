@@ -125,6 +125,17 @@
   в «Оформлении»; трек перенесён из `.mr-top` в `.mr-stage`, `pointer-events: none`,
   `height: 2px`, `z-index: 24`, заливка `var(--accent)` с `opacity: 0.55`; в `progress-top`
   в overlay сдвигается на `--chrome-h` вместе с шапкой.
+- Комментарии API «К странице» (`COMMENTS-CONTRACT.md`): опциональные `page` в `GET`/`POST` и
+  модели `Comment`, `supportsPages`, `pageCounts` (`{"1": n}`), `chapterCount`, `400 bad_request`
+  на невалидный `page`; первый GET по главе идёт без `page`, при `supportsPages: true` вкладка
+  «К странице» включается автоматически (иначе поведение v0.2.3 «только к главе»).
+  Клиент: поля `comments_supports_pages`, `comments_page_counts`, `comments_chapter_count`,
+  `comments_loaded_scope`, `comments_debounce_timer`; загрузка по скоупу с дебаунсом 280 мс при
+  листании (только при открытой панели), сброс списка/курсора и инкремент `comments_req_token`
+  при смене главы/скоупа/токена, проверка токена и `chapter_id` в ответах, `POST` с `page` и
+  обновлением счётчиков, уменьшение счётчиков при `DELETE`, бейдж по `chapterCount + pageCounts`.
+  `demo-server`: фильтр `page`, валидация, `supportsPages`/`pageCounts`/`chapterCount`, стартовые
+  комментарии к страницам 1 и 2. README обновлён.
 - Анти-заикание разворота: поля `spread_anim_token`, `spread_animating`, `last_spread_nav_ms`
   (`performance.now()`); `spread_index` и `current_page` обновляются синхронно до анимации;
   токен инкрементируется при перелистывании, смене главы, пересборке `spreads` и в

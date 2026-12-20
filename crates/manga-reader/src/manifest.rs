@@ -143,6 +143,8 @@ pub struct Comment {
     pub deleted: bool,
     #[serde(default)]
     pub hidden: bool,
+    #[serde(default)]
+    pub page: Option<usize>,
     #[allow(dead_code)]
     #[serde(default)]
     pub hidden_by: String,
@@ -196,6 +198,12 @@ pub struct CommentsApiData {
     pub next_cursor: Option<String>,
     #[serde(default)]
     pub can_moderate: bool,
+    #[serde(default)]
+    pub supports_pages: Option<bool>,
+    #[serde(default)]
+    pub page_counts: Option<HashMap<String, usize>>,
+    #[serde(default)]
+    pub chapter_count: Option<usize>,
 }
 
 /// Ответ на POST комментария / лайк: {ok, data:{comment}|{likes, likedByMe}, error?}.
