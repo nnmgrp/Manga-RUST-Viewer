@@ -266,6 +266,10 @@ a {
   transition: opacity 0.25s ease;
 }
 
+.mr-app:not(.layout-flow):not(.mode-feed) {
+  overscroll-behavior: none;
+}
+
 .mr-top {
   position: relative;
   z-index: 50;
@@ -1270,6 +1274,11 @@ a {
   display: block;
 }
 
+.mr-app:not(.layout-flow) .single-view {
+  touch-action: pinch-zoom;
+  overscroll-behavior: none;
+}
+
 .mode-feed .feed-view {
   display: flex;
 }
@@ -1282,14 +1291,16 @@ a {
   position: absolute;
   inset: 0;
   overflow: hidden;
-  overscroll-behavior: contain;
+  touch-action: pinch-zoom;
+  overscroll-behavior: none;
 }
 
 .single-layer {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  overscroll-behavior: contain;
+  touch-action: pinch-zoom;
+  overscroll-behavior: none;
   transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
   will-change: auto;
@@ -1324,15 +1335,16 @@ a {
 
 .single-viewport.fit-height {
   overflow: hidden;
-  touch-action: none;
+  touch-action: pinch-zoom;
+  overscroll-behavior: none;
 }
 
 .single-viewport.fit-width {
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
 }
 
 .single-viewport.fit-original {
-  touch-action: pan-x pan-y;
+  touch-action: pan-x pan-y pinch-zoom;
 }
 
 .single-canvas {
@@ -1623,14 +1635,16 @@ a {
 .double-view {
   align-items: stretch;
   justify-content: center;
-  touch-action: none;
-  overscroll-behavior: contain;
+  touch-action: pinch-zoom;
+  overscroll-behavior: none;
 }
 
 .double-frame {
   position: absolute;
   inset: 0;
   overflow: hidden;
+  touch-action: pinch-zoom;
+  overscroll-behavior: none;
 }
 
 .spread-layer {
@@ -1644,8 +1658,8 @@ a {
   padding-left: 18px;
   padding-right: 18px;
   pointer-events: none;
-  touch-action: none;
-  overscroll-behavior: contain;
+  touch-action: pinch-zoom;
+  overscroll-behavior: none;
   transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
   will-change: auto;
@@ -1762,7 +1776,11 @@ a {
   display: none !important;
 }
 
-.chrome-overlay .mr-top {
+.chrome-overlay .mr-app:not(.layout-flow):not(.mode-feed) {
+  overscroll-behavior: none;
+}
+
+.mr-top {
   position: absolute;
   top: 0;
   right: 0;
@@ -1781,11 +1799,19 @@ a {
     background-color 0.2s ease;
 }
 
-.mr-app.has-stage-bg.chrome-overlay .mr-top {
+.mr-app.has-stage-bg.chrome-overlay .mr-app:not(.layout-flow):not(.mode-feed) {
+  overscroll-behavior: none;
+}
+
+.mr-top {
   background: color-mix(in srgb, var(--panel) 84%, transparent);
 }
 
-.chrome-overlay.chrome-hidden .mr-top {
+.chrome-overlay.chrome-hidden .mr-app:not(.layout-flow):not(.mode-feed) {
+  overscroll-behavior: none;
+}
+
+.mr-top {
   opacity: 0;
   pointer-events: none;
   transform: translate3d(0, -6px, 0);
@@ -2277,12 +2303,14 @@ a {
   inset: auto;
   overflow: hidden;
   min-height: var(--flow-stage-h, 300px);
+  touch-action: pan-y pinch-zoom;
   overscroll-behavior: auto;
 }
 
 .mr-app.layout-flow.mode-single .single-layer {
   position: relative;
   inset: auto;
+  touch-action: pan-y pinch-zoom;
   overscroll-behavior: auto;
 }
 
@@ -2294,13 +2322,14 @@ a {
   position: relative;
   inset: auto;
   height: auto;
+  touch-action: pan-y pinch-zoom;
   overscroll-behavior: auto;
 }
 
 .mr-app.layout-flow.mode-single .single-viewport.fit-height {
   height: var(--flow-stage-h, 300px);
   overflow: visible;
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
 }
 
 .mr-app.layout-flow.mode-single .single-viewport.fit-width {

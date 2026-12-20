@@ -603,6 +603,13 @@ impl ReaderApp {
         let _ = self.host.focus_with_options(&opts);
     }
 
+    fn should_ignore_stage_pointer(&self, ev: &PointerEvent) -> bool {
+        if ev.pointer_type() == "touch" {
+            return true;
+        }
+        self.last_touch_start_ms > 0.0 && js_sys::Date::now() - self.last_touch_start_ms < 500.0
+    }
+
     pub fn on_stage_pointer_down(&mut self, ev: &PointerEvent, mode: Mode) {
         if ev.pointer_type() != "mouse" {
             // Защита от «залипания» шапки на планшетах (десктопный Chrome может присылать
@@ -614,6 +621,9 @@ impl ReaderApp {
             }
         }
         if self.mode != mode {
+            return;
+        }
+        if self.should_ignore_stage_pointer(ev) {
             return;
         }
         if !ev.is_primary() {
@@ -644,6 +654,9 @@ impl ReaderApp {
     }
 
     pub fn on_stage_pointer_cancel(&mut self, ev: &PointerEvent) {
+        if self.should_ignore_stage_pointer(ev) {
+            return;
+        }
         // Браузер забрал жест (прокрутка/зум): состояние сбрасываем полностью.
         self.ptr_start = None;
         if ev.is_primary() {
@@ -652,6 +665,9 @@ impl ReaderApp {
     }
 
     pub fn on_stage_pointer_up(&mut self, ev: &PointerEvent) {
+        if self.should_ignore_stage_pointer(ev) {
+            return;
+        }
         if !ev.is_primary() {
             return;
         }
@@ -666,16 +682,171 @@ impl ReaderApp {
         if start.id != ev.pointer_id() || self.mode != start.mode || self.end_screen {
             return;
         }
-        let dx = ev.client_x() as f64 - start.x;
-        let dy = ev.client_y() as f64 - start.y;
-        let dt = js_sys::Date::now() - start.time;
+        self.finish_stage_gesture(
+            start.x,
+            start.y,
+            start.time,
+            start.mode,
+            ev.client_x() as f64,
+            ev.client_y() as f64,
+        );
+    }
+
+    pub fn on_stage_touch_start(&mut self, ev: &web_sys::TouchEvent, mode: Mode) {
+        let now = js_sys::Date::now();
+        self.last_touch_start_ms = now;
+        self.chrome_pointer_in_zone = false;
+        if !self.last_pointer_touch {
+            self.last_pointer_touch = true;
+            set_class(&self.dom.app, "is-touch", true);
+        }
+        if self.mode != mode {
+            return;
+        }
+        let touches = ev.touches();
+        if touches.length() > 1 {
+            // Второй палец (пинч-зум): не мешаем браузеру, отменяем свайп до полного отпускания.
+            self.touch_multi = true;
+            self.touch_state = None;
+            return;
+        }
+        if self.touch_multi || self.end_screen {
+            self.touch_state = None;
+            return;
+        }
+        if target_inside(ev.target().as_ref(), STAGE_GESTURE_IGNORE) {
+            self.touch_state = None;
+            return;
+        }
+        let Some(touch) = touches.get(0) else {
+            return;
+        };
+        self.touch_state = Some(TouchState {
+            id: touch.identifier(),
+            x: touch.client_x() as f64,
+            y: touch.client_y() as f64,
+            time: now,
+            mode: self.mode,
+            axis_lock: None,
+        });
+        self.focus_host_if_safe();
+    }
+
+    pub fn on_stage_touch_move(&mut self, ev: &web_sys::TouchEvent) {
+        let touches = ev.touches();
+        if touches.length() > 1 {
+            self.touch_multi = true;
+            self.touch_state = None;
+            return;
+        }
+        if self.touch_multi {
+            return;
+        }
+        let Some(mut state) = self.touch_state else {
+            return;
+        };
+        if self.mode != state.mode || self.end_screen {
+            return;
+        }
+        if self.mode == Mode::Single && self.fit == Fit::Original {
+            // В 1:1 панорамирование полностью отдаём браузеру.
+            return;
+        }
+        let Some(touch) = find_touch(&touches, state.id) else {
+            return;
+        };
+        let dx = touch.client_x() as f64 - state.x;
+        let dy = touch.client_y() as f64 - state.y;
+        let abs_dx = dx.abs();
+        let abs_dy = dy.abs();
+
+        let allow_vertical_scroll =
+            (self.mode == Mode::Single && self.fit == Fit::Width) || self.is_flow_layout();
+        if allow_vertical_scroll {
+            if state.axis_lock.is_none() {
+                if abs_dx > 10.0 && abs_dx > abs_dy * 1.25 {
+                    state.axis_lock = Some(TouchAxisLock::Horizontal);
+                } else if abs_dy > 10.0 && abs_dy > abs_dx * 1.25 {
+                    state.axis_lock = Some(TouchAxisLock::Vertical);
+                }
+            }
+            if state.axis_lock == Some(TouchAxisLock::Horizontal) && ev.cancelable() {
+                ev.prevent_default();
+            }
+        } else {
+            // Single (Fit::Height, не layout-flow) и Double: фиксируем ось и блокируем
+            // нативный сдвиг страницы/адресной строки в Chrome на планшете.
+            if state.axis_lock.is_none() {
+                if abs_dx > 8.0 && abs_dx > abs_dy * 1.1 {
+                    state.axis_lock = Some(TouchAxisLock::Horizontal);
+                } else if abs_dy > 10.0
+                    && abs_dy > abs_dx * 1.2
+                    && state.y >= CHROME_SWIPE_TOP_SAFE_PX
+                {
+                    state.axis_lock = Some(TouchAxisLock::Vertical);
+                }
+            }
+            if state.axis_lock.is_some() && ev.cancelable() {
+                ev.prevent_default();
+            }
+        }
+        self.touch_state = Some(state);
+    }
+
+    pub fn on_stage_touch_end(&mut self, ev: &web_sys::TouchEvent) {
+        if self.touch_multi {
+            if ev.touches().length() == 0 {
+                self.touch_multi = false;
+                self.touch_state = None;
+            }
+            return;
+        }
+        let Some(state) = self.touch_state else {
+            return;
+        };
+        let Some(touch) = find_touch(&ev.changed_touches(), state.id) else {
+            return;
+        };
+        self.touch_state = None;
+        if self.mode != state.mode || self.end_screen {
+            return;
+        }
+        self.finish_stage_gesture(
+            state.x,
+            state.y,
+            state.time,
+            state.mode,
+            touch.client_x() as f64,
+            touch.client_y() as f64,
+        );
+    }
+
+    pub fn on_stage_touch_cancel(&mut self, ev: &web_sys::TouchEvent) {
+        self.touch_state = None;
+        if ev.touches().length() == 0 {
+            self.touch_multi = false;
+        }
+    }
+
+    fn finish_stage_gesture(
+        &mut self,
+        start_x: f64,
+        start_y: f64,
+        start_time: f64,
+        _start_mode: Mode,
+        end_x: f64,
+        end_y: f64,
+    ) {
+        let dx = end_x - start_x;
+        let dy = end_y - start_y;
+        let dt = js_sys::Date::now() - start_time;
         let is_tap = dx.abs() < 10.0 && dy.abs() < 10.0 && dt < 500.0;
         if self.mode == Mode::Feed {
             // В ленте горизонтальных свайпов нет: только тап по центру — тумблер шапки.
             if is_tap && !self.close_sheet_on_stage_tap() {
                 let rect = self.dom.feed_scroll.get_bounding_client_rect();
                 if rect.width() > 0.0 {
-                    let rel = (ev.client_x() as f64 - rect.left()) / rect.width();
+                    let rel = (end_x - rect.left()) / rect.width();
                     if (STAGE_EDGE_ZONE..=1.0 - STAGE_EDGE_ZONE).contains(&rel) {
                         self.toggle_chrome_from_tap();
                     }
@@ -710,7 +881,7 @@ impl ReaderApp {
             && ((self.mode == Mode::Single && self.fit == Fit::Height)
                 || self.mode == Mode::Double);
         if can_vertical_chrome_swipe
-            && start.y >= CHROME_SWIPE_TOP_SAFE_PX
+            && start_y >= CHROME_SWIPE_TOP_SAFE_PX
             && dy.abs() >= CHROME_SWIPE_MIN_DY
             && dy.abs() > dx.abs() * CHROME_SWIPE_AXIS_RATIO
             && dt < 800.0
@@ -732,7 +903,7 @@ impl ReaderApp {
                 self.dom.double_view.get_bounding_client_rect()
             };
             if rect.width() > 0.0 {
-                let rel = (ev.client_x() as f64 - rect.left()) / rect.width();
+                let rel = (end_x - rect.left()) / rect.width();
                 if rel < STAGE_EDGE_ZONE {
                     self.step_visual(-1);
                 } else if rel > 1.0 - STAGE_EDGE_ZONE {
@@ -1760,4 +1931,15 @@ fn event_in_typing_field(ev: &KeyboardEvent) -> bool {
         }
     }
     false
+}
+
+fn find_touch(list: &web_sys::TouchList, id: i32) -> Option<web_sys::Touch> {
+    for i in 0..list.length() {
+        if let Some(t) = list.get(i) {
+            if t.identifier() == id {
+                return Some(t);
+            }
+        }
+    }
+    None
 }

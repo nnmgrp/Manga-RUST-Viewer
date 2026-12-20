@@ -459,6 +459,22 @@ pub struct FeedPage {
     pub src_set: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TouchAxisLock {
+    Horizontal,
+    Vertical,
+}
+
+#[derive(Clone, Copy)]
+pub struct TouchState {
+    pub id: i32,
+    pub x: f64,
+    pub y: f64,
+    pub time: f64,
+    pub mode: Mode,
+    pub axis_lock: Option<TouchAxisLock>,
+}
+
 pub struct PtrStart {
     pub id: i32,
     pub x: f64,
@@ -724,6 +740,9 @@ pub struct ReaderApp {
     /// Во время жеста появился второй палец (пинч/мультитач): жест отменён
     /// до отпускания основного указателя.
     pub ptr_multi: bool,
+    pub touch_state: Option<TouchState>,
+    pub touch_multi: bool,
+    pub last_touch_start_ms: f64,
     pub sheet_drag: Option<SheetDrag>,
     pub sheet_token: u32,
     pub slider_dragging: bool,
@@ -990,6 +1009,9 @@ impl ReaderApp {
             preload_imgs: HashMap::new(),
             ptr_start: None,
             ptr_multi: false,
+            touch_state: None,
+            touch_multi: false,
+            last_touch_start_ms: 0.0,
             sheet_drag: None,
             sheet_token: 0,
             slider_dragging: false,
@@ -2914,6 +2936,43 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
             listeners.push(view, "pointercancel", move |ev: PointerEvent| {
                 if let Ok(mut app) = rc.try_borrow_mut() {
                     app.on_stage_pointer_cancel(&ev);
+                }
+            });
+        }
+    }
+    for (view, mode) in [
+        (&refs.single_view, Mode::Single),
+        (&refs.double_view, Mode::Double),
+    ] {
+        {
+            let rc = rc.clone();
+            listeners.push(view, "touchstart", move |ev: web_sys::TouchEvent| {
+                if let Ok(mut app) = rc.try_borrow_mut() {
+                    app.on_stage_touch_start(&ev, mode);
+                }
+            });
+        }
+        {
+            let rc = rc.clone();
+            listeners.push_non_passive(view, "touchmove", move |ev: web_sys::TouchEvent| {
+                if let Ok(mut app) = rc.try_borrow_mut() {
+                    app.on_stage_touch_move(&ev);
+                }
+            });
+        }
+        {
+            let rc = rc.clone();
+            listeners.push(view, "touchend", move |ev: web_sys::TouchEvent| {
+                if let Ok(mut app) = rc.try_borrow_mut() {
+                    app.on_stage_touch_end(&ev);
+                }
+            });
+        }
+        {
+            let rc = rc.clone();
+            listeners.push(view, "touchcancel", move |ev: web_sys::TouchEvent| {
+                if let Ok(mut app) = rc.try_borrow_mut() {
+                    app.on_stage_touch_cancel(&ev);
                 }
             });
         }

@@ -82,6 +82,28 @@ impl ListenerGuard {
             _closure: Box::new(closure),
         }
     }
+
+    fn new_non_passive<T: JsCast + FromWasmAbi + 'static>(
+        target: &EventTarget,
+        event: &str,
+        f: impl FnMut(T) + 'static,
+    ) -> Self {
+        let closure = Closure::<dyn FnMut(T)>::new(f);
+        let function: JsValue = closure.as_ref().clone();
+        let opts = web_sys::AddEventListenerOptions::new();
+        opts.set_passive(false);
+        let _ = target.add_event_listener_with_callback_and_add_event_listener_options(
+            event,
+            function.unchecked_ref(),
+            &opts,
+        );
+        Self {
+            target: target.clone(),
+            event: event.to_string(),
+            function,
+            _closure: Box::new(closure),
+        }
+    }
 }
 
 impl Drop for ListenerGuard {
@@ -105,6 +127,16 @@ impl ListenerSet {
         f: impl FnMut(T) + 'static,
     ) {
         self.0.push(ListenerGuard::new(target, event, f));
+    }
+
+    pub fn push_non_passive<T: JsCast + FromWasmAbi + 'static>(
+        &mut self,
+        target: &EventTarget,
+        event: &str,
+        f: impl FnMut(T) + 'static,
+    ) {
+        self.0
+            .push(ListenerGuard::new_non_passive(target, event, f));
     }
 
     pub fn clear(&mut self) {
