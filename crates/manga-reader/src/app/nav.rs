@@ -731,7 +731,7 @@ impl ReaderApp {
         if !self.is_chrome_overlay() || ev.pointer_type() == "touch" {
             return;
         }
-        if target_inside(ev.target().as_ref(), ".comments-panel") {
+        if event_path_inside(ev, ".comments-panel") {
             if self.chrome_pointer_in_zone {
                 self.chrome_pointer_in_zone = false;
                 self.schedule_chrome_hide_delay(CHROME_HIDE_DELAY_MS);
@@ -740,7 +740,7 @@ impl ReaderApp {
         }
         let app_top = self.dom.app.get_bounding_client_rect().top();
         let rel_y = ev.client_y() as f64 - app_top;
-        let in_top_ui = target_inside(ev.target().as_ref(), ".mr-top");
+        let in_top_ui = event_path_inside(ev, ".mr-top");
 
         if in_top_ui || rel_y <= CHROME_REVEAL_PX {
             self.chrome_pointer_in_zone = true;
@@ -1297,6 +1297,25 @@ impl ReaderApp {
         self.refresh_shell_classes();
         self.refresh_controls();
     }
+}
+
+/// Событие пришло из элемента внутри `selector`? Учитываем Shadow DOM:
+/// `ev.target()` может быть ретаргетирован, поэтому проверяем весь `composed_path()`.
+fn event_path_inside(ev: &PointerEvent, selector: &str) -> bool {
+    if target_inside(ev.target().as_ref(), selector) {
+        return true;
+    }
+    let path = ev.composed_path();
+    for i in 0..path.length() {
+        let item = path.get(i);
+        let Some(el) = item.dyn_ref::<web_sys::Element>() else {
+            continue;
+        };
+        if el.closest(selector).ok().flatten().is_some() {
+            return true;
+        }
+    }
+    false
 }
 
 /// Событие пришло из поля ввода? Слушатель keydown висит на `window`, а события
