@@ -187,6 +187,9 @@
   прокрутка вверх >48px или верх (`scrollTop < 24`) показывает; в `Single` (`Fit::Height`) и
   `Double` вертикальный свайп (`dy >= 55px`, `|dy| > |dx| * 1.3`, старт ниже `48px`) показывает
   шапку (вниз) и прячет (вверх при закрытых комментариях).
+- Защита шторки и `Single`: `pointerdown` игнорируется во время `sheet-closing` (вместо
+  сброса класса — очистка inline-стилей и `sheet-dragging`), а на `.single-frame` и
+  `.single-layer` добавлен `overscroll-behavior: contain` (с `.single-layer` убран `touch-action: pan-y`).
 
 ---
 
