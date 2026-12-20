@@ -540,6 +540,8 @@ pub struct DomRefs {
     pub feed_width_opts: Vec<(FeedWidth, HtmlElement)>,
     pub cover_alone_section: HtmlElement,
     pub cover_alone_opts: Vec<(bool, HtmlElement)>,
+    pub auto_tablet_spread_section: HtmlElement,
+    pub auto_tablet_spread_opts: Vec<(bool, HtmlElement)>,
     pub progress_opts: Vec<(ProgressPos, HtmlElement)>,
     pub theme_opts: Vec<(Theme, HtmlElement)>,
     pub chrome_opts: Vec<(ChromeMode, HtmlElement)>,
@@ -730,6 +732,7 @@ pub struct ReaderApp {
     pub page_brightness: u8,
     pub feed_width: FeedWidth,
     pub cover_alone: bool,
+    pub auto_tablet_spread: bool,
     pub feed_pages: Vec<FeedPage>,
     pub feed_current: usize,
     pub feed_raf_pending: bool,
@@ -828,6 +831,7 @@ impl ReaderApp {
             .as_deref()
             .and_then(FeedWidth::parse)
             .unwrap_or(FeedWidth::Standard);
+        let auto_tablet_spread = stored.auto_tablet_spread.unwrap_or(true);
         let explicit_mode = get("mode").as_deref().and_then(Mode::parse);
         let explicit_direction = get("direction").as_deref().and_then(Direction::parse);
         let explicit_comments_open =
@@ -1001,6 +1005,7 @@ impl ReaderApp {
             page_brightness,
             feed_width,
             cover_alone: true,
+            auto_tablet_spread,
             feed_pages: Vec::new(),
             feed_current: 0,
             feed_raf_pending: false,
@@ -1062,6 +1067,7 @@ impl ReaderApp {
             stage_bg_alpha: Some(self.stage_bg_alpha),
             page_brightness: Some(self.page_brightness),
             feed_width: Some(self.feed_width.stored().to_string()),
+            auto_tablet_spread: Some(self.auto_tablet_spread),
         }
     }
 
@@ -1735,6 +1741,13 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
                   <button type="button" class="seg-btn" data-cover-alone="no">Нет</button>
                 </div>
               </div>
+              <div class="sp-section sp-auto-tablet-spread" hidden>
+                <div class="sp-label">Разворот в альбоме</div>
+                <div class="seg sp-seg auto-tablet-spread-options">
+                  <button type="button" class="seg-btn" data-auto-spread="yes">Да</button>
+                  <button type="button" class="seg-btn" data-auto-spread="no">Нет</button>
+                </div>
+              </div>
               <div class="sp-note">Настройки сохраняются в этом браузере.</div>
             </div>
             <div class="sp-appearance" hidden>
@@ -1975,6 +1988,11 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
         (true, qs::<HtmlElement>(root, "[data-cover-alone=\"yes\"]")),
         (false, qs::<HtmlElement>(root, "[data-cover-alone=\"no\"]")),
     ];
+    let auto_tablet_spread_section = qs::<HtmlElement>(root, ".sp-auto-tablet-spread");
+    let auto_tablet_spread_opts = vec![
+        (true, qs::<HtmlElement>(root, "[data-auto-spread=\"yes\"]")),
+        (false, qs::<HtmlElement>(root, "[data-auto-spread=\"no\"]")),
+    ];
     let progress_opts = vec![
         (
             ProgressPos::Bottom,
@@ -2139,6 +2157,8 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
         feed_width_opts,
         cover_alone_section,
         cover_alone_opts,
+        auto_tablet_spread_section,
+        auto_tablet_spread_opts,
         progress_opts,
         theme_opts,
         chrome_opts,
@@ -2280,6 +2300,18 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
         let rc = rc.clone();
         listeners.push(&btn, "click", move |_ev: web_sys::MouseEvent| {
             rc.borrow_mut().set_cover_alone_user(alone);
+        });
+    }
+    let auto_tablet_spread_opts = {
+        let app = rc.borrow();
+        app.dom.auto_tablet_spread_opts.clone()
+    };
+    for (enabled, btn) in auto_tablet_spread_opts {
+        let rc = rc.clone();
+        listeners.push(&btn, "click", move |_ev: web_sys::MouseEvent| {
+            if let Ok(mut app) = rc.try_borrow_mut() {
+                app.set_auto_tablet_spread_user(enabled);
+            }
         });
     }
     for preset in sp_presets {

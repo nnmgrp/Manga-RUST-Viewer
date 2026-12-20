@@ -1866,6 +1866,14 @@ a {
   display: none;
 }
 
+.mr-app.is-touch .mode-seg .mode-btn[data-mode="double"] {
+  display: none;
+}
+
+.mr-app.is-touch .mode-seg .seg-btn {
+  padding: 7px 14px;
+}
+
 @media (hover: none), (pointer: coarse) {
   .double-hint {
     display: none;
@@ -3438,7 +3446,7 @@ a {
   }
 }
 
-@container reader (max-height: 540px) {
+@container reader (max-height: 559.98px) {
   .mode-seg .mode-btn[data-mode="double"] {
     display: none;
   }

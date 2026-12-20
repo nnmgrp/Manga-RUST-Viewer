@@ -31,6 +31,8 @@ pub struct StoredSettings {
     pub page_brightness: Option<u8>,
     #[serde(default)]
     pub feed_width: Option<String>,
+    #[serde(default, rename = "autoTabletSpread")]
+    pub auto_tablet_spread: Option<bool>,
 }
 
 pub fn load() -> StoredSettings {
@@ -68,6 +70,7 @@ mod tests {
         assert_eq!(parsed.stage_bg_alpha, None);
         assert_eq!(parsed.page_brightness, None);
         assert_eq!(parsed.feed_width, None);
+        assert_eq!(parsed.auto_tablet_spread, None);
     }
 
     #[test]
@@ -79,6 +82,7 @@ mod tests {
             "stageBgAlpha": 45,
             "pageBrightness": 90,
             "feedWidth": "narrow",
+            "autoTabletSpread": false,
             "seriesDirections": { "s1": "ltr" }
         }"#;
         let parsed: StoredSettings = serde_json::from_str(raw).expect("parse new settings");
@@ -87,6 +91,7 @@ mod tests {
         assert_eq!(parsed.stage_bg_alpha, Some(45));
         assert_eq!(parsed.page_brightness, Some(90));
         assert_eq!(parsed.feed_width.as_deref(), Some("narrow"));
+        assert_eq!(parsed.auto_tablet_spread, Some(false));
         assert_eq!(
             parsed.series_directions.get("s1").map(String::as_str),
             Some("ltr")

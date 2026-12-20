@@ -67,7 +67,7 @@ impl ReaderApp {
         if self.end_screen {
             cls.push_str(" end-open");
         }
-        if self.is_touch_device() {
+        if self.is_touch_ui() {
             cls.push_str(" is-touch");
         }
         self.dom.app.set_class_name(&cls);
@@ -152,11 +152,18 @@ impl ReaderApp {
         set_class(&self.dom.sp_appearance_btn, "has-custom", has_custom);
         set_hidden(&self.dom.feed_width_section, self.mode != Mode::Feed);
         set_hidden(&self.dom.cover_alone_section, self.mode != Mode::Double);
+        set_hidden(
+            &self.dom.auto_tablet_spread_section,
+            !self.is_tablet_auto_spread_eligible(),
+        );
         for (width, btn) in &self.dom.feed_width_opts {
             set_pressed(btn, *width == self.feed_width);
         }
         for (alone, btn) in &self.dom.cover_alone_opts {
             set_pressed(btn, *alone == self.cover_alone);
+        }
+        for (enabled, btn) in &self.dom.auto_tablet_spread_opts {
+            set_pressed(btn, *enabled == self.auto_tablet_spread);
         }
         for (pos, btn) in &self.dom.progress_opts {
             set_pressed(btn, *pos == self.progress_pos);
@@ -195,8 +202,11 @@ impl ReaderApp {
     }
 
     pub fn refresh_controls(&mut self) {
+        let hide_double = self.is_touch_ui() || !self.can_use_double();
         for (mode, btn) in &self.dom.mode_btns {
-            set_pressed(btn, *mode == self.mode);
+            let active = *mode == self.mode
+                || (hide_double && self.mode == Mode::Double && *mode == Mode::Single);
+            set_pressed(btn, active);
         }
         for (fit, btn) in &self.dom.fit_btns {
             set_pressed(btn, *fit == self.fit);
@@ -1402,22 +1412,34 @@ pub(crate) fn prefers_reduced_motion() -> bool {
 }
 
 impl ReaderApp {
-    pub(crate) fn is_touch_device(&self) -> bool {
-        self.last_pointer_touch || is_coarse_pointer() || has_touch_points()
+    pub(crate) fn is_touch_ui(&self) -> bool {
+        if has_fine_hover_pointer() && !self.last_pointer_touch {
+            return false;
+        }
+        if is_coarse_pointer() {
+            return true;
+        }
+        self.last_pointer_touch
     }
 }
 
-pub(crate) fn has_touch_points() -> bool {
-    dom::window().navigator().max_touch_points() > 0
-}
-
-pub(crate) fn is_coarse_pointer() -> bool {
+pub(crate) fn has_fine_hover_pointer() -> bool {
     dom::window()
-        .match_media("(hover: none), (pointer: coarse)")
+        .match_media("(hover: hover) and (pointer: fine)")
         .ok()
         .flatten()
         .map(|query| query.matches())
         .unwrap_or(false)
+}
+
+pub(crate) fn is_coarse_pointer() -> bool {
+    let coarse = dom::window()
+        .match_media("(hover: none), (pointer: coarse)")
+        .ok()
+        .flatten()
+        .map(|query| query.matches())
+        .unwrap_or(false);
+    coarse && !has_fine_hover_pointer()
 }
 
 fn anim_now_ms() -> f64 {

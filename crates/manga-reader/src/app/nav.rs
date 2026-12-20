@@ -36,40 +36,127 @@ impl ReaderApp {
         }
     }
 
-    pub fn container_height(&self) -> i32 {
-        let height = self.host.client_height();
+    pub fn container_size(&self) -> (f64, f64) {
+        let app_rect = self.dom.app.get_bounding_client_rect();
+        let (mut w, mut h) = (app_rect.width(), app_rect.height());
+        if w <= 0.0 || h <= 0.0 {
+            let host_rect = self.host.get_bounding_client_rect();
+            if w <= 0.0 {
+                w = host_rect.width();
+            }
+            if h <= 0.0 {
+                h = host_rect.height();
+            }
+        }
+        let win_w = dom::window()
+            .inner_width()
+            .ok()
+            .and_then(|v| v.as_f64())
+            .unwrap_or(1280.0);
         let win_h = dom::window()
             .inner_height()
             .ok()
             .and_then(|v| v.as_f64())
-            .unwrap_or(900.0) as i32;
-        if height > 0 {
-            if win_h > 0 {
-                height.min(win_h)
-            } else {
-                height
-            }
-        } else {
-            win_h
+            .unwrap_or(900.0);
+        if w <= 0.0 {
+            w = win_w;
         }
+        if h <= 0.0 {
+            h = win_h;
+        } else if win_h > 0.0 {
+            // Учитываем случай, когда :host ограничен min-height: 480px,
+            // а реальное окно короче (например, альбомный телефон ~930x410).
+            h = h.min(win_h);
+        }
+        (w, h)
     }
 
     pub fn can_use_double(&self) -> bool {
-        (self.container_width() as f64) > 680.0 && (self.container_height() as f64) > 540.0
+        let (width, height) = self.container_size();
+        width > 680.0 && height >= 560.0
+    }
+
+    pub fn is_tablet_auto_spread_eligible(&self) -> bool {
+        if !self.is_touch_ui() {
+            return false;
+        }
+        let (width, height) = self.container_size();
+        width.max(height) >= 820.0 && width.min(height) >= 560.0
+    }
+
+    pub fn should_auto_spread(&self) -> bool {
+        if !self.is_touch_ui() || !self.auto_tablet_spread || !self.can_use_double() {
+            return false;
+        }
+        let (width, height) = self.container_size();
+        width >= 820.0 && width > height
+    }
+
+    fn set_input_is_touch(&mut self, is_touch: bool) {
+        if self.last_pointer_touch == is_touch {
+            return;
+        }
+        self.last_pointer_touch = is_touch;
+        let effective_touch = self.is_touch_ui();
+        set_class(&self.dom.app, "is-touch", effective_touch);
+        if !self.sync_tablet_auto_spread() {
+            self.refresh_controls();
+        }
+    }
+
+    pub fn sync_tablet_auto_spread(&mut self) -> bool {
+        if self.manifest.is_none() {
+            if self.mode == Mode::Double && !self.can_use_double() {
+                self.mode = Mode::Single;
+                self.refresh_shell_classes();
+                self.refresh_controls();
+                return true;
+            }
+            return false;
+        }
+        if !self.can_use_double() && self.mode == Mode::Double {
+            self.switch_mode(Mode::Single, true);
+            self.show_toast("Узкий экран: открыт одностраничный режим");
+            return true;
+        }
+        if !self.is_touch_ui() || self.mode == Mode::Feed {
+            return false;
+        }
+        let want_double = self.should_auto_spread();
+        if want_double && self.mode == Mode::Single {
+            self.switch_mode(Mode::Double, true);
+            return true;
+        }
+        if !want_double && self.mode == Mode::Double {
+            self.switch_mode(Mode::Single, true);
+            return true;
+        }
+        false
     }
 
     pub fn set_mode_user(&mut self, mode: Mode) {
         self.explicit_mode = Some(mode);
-        if self.mode == mode {
+        let effective = if self.is_touch_ui() && mode == Mode::Single && self.should_auto_spread() {
+            Mode::Double
+        } else {
+            mode
+        };
+        if self.mode == effective {
             return;
         }
-        self.switch_mode(mode, false);
+        self.switch_mode(effective, false);
     }
 
     pub fn switch_mode(&mut self, new_mode: Mode, initial: bool) {
         if self.manifest.is_none() {
             self.mode = if new_mode == Mode::Double && !self.can_use_double() {
                 Mode::Single
+            } else if self.is_touch_ui() && new_mode != Mode::Feed {
+                if self.should_auto_spread() {
+                    Mode::Double
+                } else {
+                    Mode::Single
+                }
             } else {
                 new_mode
             };
@@ -84,6 +171,12 @@ impl ReaderApp {
             if !initial {
                 self.show_toast("Узкий экран: открыт одностраничный режим");
             }
+        } else if self.is_touch_ui() && target != Mode::Feed {
+            target = if self.should_auto_spread() {
+                Mode::Double
+            } else {
+                Mode::Single
+            };
         }
         if target == Mode::Double {
             self.cancel_single_animation();
@@ -641,10 +734,12 @@ impl ReaderApp {
             // Защита от «залипания» шапки на планшетах (десктопный Chrome может присылать
             // синтетические mouse-подобные состояния после тача или пера).
             self.chrome_pointer_in_zone = false;
-            if !self.last_pointer_touch {
-                self.last_pointer_touch = true;
-                set_class(&self.dom.app, "is-touch", true);
-            }
+            self.set_input_is_touch(true);
+        } else if render::has_fine_hover_pointer()
+            && (self.last_touch_start_ms == 0.0
+                || js_sys::Date::now() - self.last_touch_start_ms >= 500.0)
+        {
+            self.set_input_is_touch(false);
         }
         if self.mode != mode {
             return;
@@ -724,10 +819,7 @@ impl ReaderApp {
         let now = js_sys::Date::now();
         self.last_touch_start_ms = now;
         self.chrome_pointer_in_zone = false;
-        if !self.last_pointer_touch {
-            self.last_pointer_touch = true;
-            set_class(&self.dom.app, "is-touch", true);
-        }
+        self.set_input_is_touch(true);
         if self.mode != mode {
             return;
         }
@@ -1336,15 +1428,18 @@ impl ReaderApp {
 
     pub fn on_chrome_pointer_move(&mut self, ev: &PointerEvent) {
         self.update_nav_edge_hover(ev);
-        if !self.is_chrome_overlay() {
-            return;
-        }
         if ev.pointer_type() != "mouse" {
             self.chrome_pointer_in_zone = false;
-            if !self.last_pointer_touch {
-                self.last_pointer_touch = true;
-                set_class(&self.dom.app, "is-touch", true);
-            }
+            self.set_input_is_touch(true);
+            return;
+        }
+        if render::has_fine_hover_pointer()
+            && (self.last_touch_start_ms == 0.0
+                || js_sys::Date::now() - self.last_touch_start_ms >= 500.0)
+        {
+            self.set_input_is_touch(false);
+        }
+        if !self.is_chrome_overlay() {
             return;
         }
         let app_top = self.dom.app.get_bounding_client_rect().top();
@@ -1472,9 +1567,10 @@ impl ReaderApp {
             .find(|(layout, _)| *layout == CommentsLayout::Pinned)
             .map(|(_, btn)| btn.has_attribute("disabled"))
             .unwrap_or(false);
-        if self.mode == Mode::Double && !self.can_use_double() {
-            self.switch_mode(Mode::Single, true);
-            self.show_toast("Узкий экран: открыт одностраничный режим");
+        if self.sync_tablet_auto_spread() {
+            if !self.is_sheet_layout() {
+                self.cancel_sheet_anim();
+            }
             return;
         } else if self.mode == Mode::Single {
             let state = self.flow_scroll_state();
@@ -1852,6 +1948,17 @@ impl ReaderApp {
             }
         }
         self.refresh_controls();
+    }
+
+    pub fn set_auto_tablet_spread_user(&mut self, enabled: bool) {
+        if self.auto_tablet_spread == enabled {
+            return;
+        }
+        self.auto_tablet_spread = enabled;
+        self.persist();
+        if !self.sync_tablet_auto_spread() {
+            self.refresh_controls();
+        }
     }
 
     pub fn set_stage_preset_user(&mut self, preset: &str) {
