@@ -6,9 +6,7 @@
 
 Текущая версия — `0.2.3`.
 
-![Читалка: одностраничный режим, светлая тема](docs/screenshot-reader.png)
-
-![Читалка с панелью комментариев](docs/screenshot-comments.png)
+![Читалка: страница главы и карточка комментариев](docs/screenshot-reader.png)
 
 ## Возможности
 
@@ -206,3 +204,5 @@ cargo build --release -p demo-server               # target/release/demo-server
 ## Лицензия
 
 MIT. Подробности — в файле [`LICENSE`](LICENSE).
+
+Сделано при помощи Multitool IDE (DeepSeekV4.1 Flash), z.ai (GLM-5.3-Flash), Gemini (Neon High и Helium High).
