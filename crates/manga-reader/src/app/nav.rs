@@ -14,6 +14,13 @@ const STAGE_GESTURE_IGNORE: &str = "button, a, input, textarea, select, label, \
     .settings-pop, .chapters-sheet, .mr-top";
 
 const COMMENTS_EDGE_TRIGGER_PX: f64 = 18.0;
+/// Порог свайпа вниз по шторке комментариев для её закрытия (px).
+const SHEET_CLOSE_SWIPE_PX: f64 = 64.0;
+/// Вертикальный свайп для показа/скрытия шапки в Single (Fit::Height) и Double.
+const CHROME_SWIPE_MIN_DY: f64 = 55.0;
+const CHROME_SWIPE_AXIS_RATIO: f64 = 1.3;
+/// Верхняя системная зона (px), в которой свайп вниз не перехватывается.
+const CHROME_SWIPE_TOP_SAFE_PX: f64 = 48.0;
 
 impl ReaderApp {
     pub fn container_width(&self) -> i32 {
@@ -53,6 +60,8 @@ impl ReaderApp {
             }
         }
         if target == Mode::Double {
+            self.cancel_single_animation();
+            self.cancel_sheet_anim();
             self.save_comments_scroll();
             if old_mode != Mode::Double {
                 self.double_entry_page = self.current_page;
@@ -62,6 +71,9 @@ impl ReaderApp {
         } else {
             if old_mode == Mode::Double {
                 self.cancel_spread_animation();
+            }
+            if old_mode == Mode::Single && target != Mode::Single {
+                self.cancel_single_animation();
             }
             self.chrome_timer = None;
             self.chrome_token = self.chrome_token.wrapping_add(1);
@@ -73,8 +85,7 @@ impl ReaderApp {
         match target {
             Mode::Single => {
                 self.dom.main.set_scroll_top(0);
-                self.dom
-                    .single_viewport
+                self.active_single_viewport()
                     .set_class_name(&format!("single-viewport {}", self.fit.css()));
                 if old_mode == Mode::Double {
                     self.current_page = self.double_exit_page();
@@ -177,7 +188,7 @@ impl ReaderApp {
                     }
                     return;
                 }
-                self.change_single_page(next as usize);
+                self.request_single_step(delta, repeat);
             }
             Mode::Feed => {
                 let total = self.total_pages() as i32;
@@ -227,6 +238,7 @@ impl ReaderApp {
         if total == 0 || page >= total {
             return;
         }
+        self.cancel_single_animation();
         self.end_screen = false;
         let old = self.current_page;
         if self.is_flow_layout() {
@@ -273,6 +285,10 @@ impl ReaderApp {
             return;
         }
         self.end_screen = true;
+        self.cancel_single_animation();
+        self.cancel_spread_animation();
+        set_class(&self.dom.app, "nav-edge-left", false);
+        set_class(&self.dom.app, "nav-edge-right", false);
         self.chrome_timer = None;
         self.chrome_hidden = false;
         self.chrome_token = self.chrome_token.wrapping_add(1);
@@ -310,6 +326,7 @@ impl ReaderApp {
             return;
         }
         self.cancel_spread_animation();
+        self.cancel_single_animation();
         let last_page = self
             .spreads
             .get(self.spread_index)
@@ -326,8 +343,7 @@ impl ReaderApp {
         self.persist();
         self.refresh_shell_classes();
         self.render_end_pages();
-        self.dom
-            .single_viewport
+        self.active_single_viewport()
             .set_class_name(&format!("single-viewport {}", self.fit.css()));
         self.render_single();
         self.sync_comments_to_current_page(false);
@@ -353,10 +369,10 @@ impl ReaderApp {
                 self.refresh_controls();
             }
             Mode::Single => {
+                self.cancel_single_animation();
                 self.dom.main.set_scroll_top(0);
                 self.current_page = 0;
-                self.dom
-                    .single_viewport
+                self.active_single_viewport()
                     .set_class_name(&format!("single-viewport {}", self.fit.css()));
                 self.refresh_shell_classes();
                 self.render_single();
@@ -390,6 +406,7 @@ impl ReaderApp {
             return;
         }
         self.cancel_spread_animation();
+        self.cancel_single_animation();
         let page = self.double_exit_page();
         self.current_page = page;
         self.end_screen = false;
@@ -403,8 +420,7 @@ impl ReaderApp {
         }
         self.refresh_shell_classes();
         self.render_end_pages();
-        self.dom
-            .single_viewport
+        self.active_single_viewport()
             .set_class_name(&format!("single-viewport {}", self.fit.css()));
         self.render_single();
         if self.comments_open {
@@ -674,6 +690,24 @@ impl ReaderApp {
             self.step_logical(logical);
             return;
         }
+        let can_vertical_chrome_swipe = self.is_chrome_overlay()
+            && !self.chrome_pinned_open()
+            && !(self.comments_open && self.is_sheet_layout())
+            && ((self.mode == Mode::Single && self.fit == Fit::Height)
+                || self.mode == Mode::Double);
+        if can_vertical_chrome_swipe
+            && start.y >= CHROME_SWIPE_TOP_SAFE_PX
+            && dy.abs() >= CHROME_SWIPE_MIN_DY
+            && dy.abs() > dx.abs() * CHROME_SWIPE_AXIS_RATIO
+            && dt < 800.0
+        {
+            if dy > 0.0 && self.chrome_hidden {
+                self.set_chrome_hidden_from_gesture(false);
+            } else if dy < 0.0 && !self.chrome_hidden && !self.comments_open {
+                self.set_chrome_hidden_from_gesture(true);
+            }
+            return;
+        }
         if is_tap {
             if self.close_sheet_on_stage_tap() {
                 return;
@@ -712,11 +746,228 @@ impl ReaderApp {
         if !self.is_chrome_overlay() || self.chrome_pinned_open() {
             return;
         }
+        let hidden = !self.chrome_hidden;
+        self.set_chrome_hidden_from_gesture(hidden);
+    }
+
+    /// Показать/скрыть шапку по мобильному жесту (тап, скролл ленты, вертикальный свайп).
+    pub(crate) fn set_chrome_hidden_from_gesture(&mut self, hidden: bool) {
+        if !self.is_chrome_overlay() || self.chrome_pinned_open() {
+            return;
+        }
         self.chrome_timer = None;
         self.chrome_pointer_in_zone = false;
         self.chrome_token = self.chrome_token.wrapping_add(1);
-        self.chrome_hidden = !self.chrome_hidden;
+        self.chrome_hidden = hidden;
         self.refresh_shell_classes();
+    }
+
+    pub fn cancel_sheet_anim(&mut self) {
+        self.sheet_token = self.sheet_token.wrapping_add(1);
+        self.sheet_timer = None;
+        self.sheet_drag = None;
+        let style = self.dom.comments_panel.style();
+        let _ = style.remove_property("transform");
+        let _ = style.remove_property("transition");
+        let _ = style.remove_property("opacity");
+        set_class(&self.dom.comments_panel, "sheet-dragging", false);
+        set_class(&self.dom.comments_panel, "sheet-closing", false);
+    }
+
+    pub fn on_sheet_pointer_down(&mut self, ev: &PointerEvent) {
+        if !self.comments_open || !self.is_sheet_layout() {
+            return;
+        }
+        if !ev.is_primary() || ev.button() != 0 {
+            self.sheet_drag = None;
+            return;
+        }
+        if target_inside(
+            ev.target().as_ref(),
+            "button, a, input, textarea, select, label",
+        ) {
+            return;
+        }
+        let from_head = event_path_inside(ev, ".cp-head");
+        let from_scroll = event_path_inside(ev, ".cp-scroll");
+        if !from_head && !(from_scroll && self.dom.cp_scroll.scroll_top() <= 0) {
+            return;
+        }
+        self.sheet_token = self.sheet_token.wrapping_add(1);
+        self.sheet_timer = None;
+        set_class(&self.dom.comments_panel, "sheet-closing", false);
+        self.sheet_drag = Some(SheetDrag {
+            id: ev.pointer_id(),
+            start_x: ev.client_x() as f64,
+            start_y: ev.client_y() as f64,
+            dy: 0.0,
+            from_head,
+            active: false,
+        });
+    }
+
+    pub fn on_sheet_pointer_move(&mut self, ev: &PointerEvent) {
+        if !ev.is_primary() {
+            return;
+        }
+        let Some((drag_id, start_x, start_y, from_head, mut active)) =
+            self.sheet_drag.as_ref().map(|drag| {
+                (
+                    drag.id,
+                    drag.start_x,
+                    drag.start_y,
+                    drag.from_head,
+                    drag.active,
+                )
+            })
+        else {
+            return;
+        };
+        if drag_id != ev.pointer_id() {
+            return;
+        }
+        if !self.comments_open || !self.is_sheet_layout() {
+            self.cancel_sheet_anim();
+            return;
+        }
+        let dx = ev.client_x() as f64 - start_x;
+        let dy = ev.client_y() as f64 - start_y;
+        if !active {
+            if !from_head && dy < -6.0 {
+                self.sheet_drag = None;
+                return;
+            }
+            if dy > 6.0 && dy > dx.abs() * 1.2 {
+                if !from_head && self.dom.cp_scroll.scroll_top() > 0 {
+                    self.sheet_drag = None;
+                    return;
+                }
+                active = true;
+                set_class(&self.dom.comments_panel, "sheet-dragging", true);
+                let _ = self
+                    .dom
+                    .comments_panel
+                    .style()
+                    .set_property("transition", "none");
+            } else {
+                return;
+            }
+        }
+        let offset = dy.max(0.0);
+        if let Some(drag) = self.sheet_drag.as_mut() {
+            drag.active = active;
+            drag.dy = offset;
+        }
+        let _ = self
+            .dom
+            .comments_panel
+            .style()
+            .set_property("transform", &format!("translateY({offset:.1}px)"));
+        if from_head {
+            ev.prevent_default();
+        }
+    }
+
+    pub fn on_sheet_pointer_up(&mut self, ev: &PointerEvent) {
+        let matches = self
+            .sheet_drag
+            .as_ref()
+            .map(|drag| drag.id == ev.pointer_id())
+            .unwrap_or(false);
+        if !matches {
+            return;
+        }
+        let Some(drag) = self.sheet_drag.take() else {
+            return;
+        };
+        if !drag.active {
+            return;
+        }
+        if drag.dy >= SHEET_CLOSE_SWIPE_PX {
+            if super::render::prefers_reduced_motion() {
+                self.cancel_sheet_anim();
+                self.set_comments_open_user(false);
+                return;
+            }
+            self.sheet_token = self.sheet_token.wrapping_add(1);
+            let token = self.sheet_token;
+            let panel = &self.dom.comments_panel;
+            set_class(panel, "sheet-dragging", false);
+            set_class(panel, "sheet-closing", true);
+            let style = panel.style();
+            let _ = style.set_property(
+                "transition",
+                "transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease",
+            );
+            let _ = style.set_property("transform", "translateY(100%)");
+            let _ = style.set_property("opacity", "0");
+            let weak = self.self_ref.clone();
+            self.sheet_timer = dom::TimeoutGuard::new(210, move || {
+                let Some(rc) = weak.upgrade() else {
+                    return;
+                };
+                if let Ok(mut app) = rc.try_borrow_mut() {
+                    app.finish_sheet_close(token);
+                };
+            });
+        } else {
+            self.sheet_token = self.sheet_token.wrapping_add(1);
+            let token = self.sheet_token;
+            let panel = &self.dom.comments_panel;
+            set_class(panel, "sheet-dragging", false);
+            let style = panel.style();
+            let _ = style.set_property(
+                "transition",
+                "transform 0.18s cubic-bezier(0.22, 1, 0.36, 1)",
+            );
+            let _ = style.set_property("transform", "translateY(0px)");
+            let weak = self.self_ref.clone();
+            self.sheet_timer = dom::TimeoutGuard::new(200, move || {
+                let Some(rc) = weak.upgrade() else {
+                    return;
+                };
+                if let Ok(mut app) = rc.try_borrow_mut() {
+                    app.finish_sheet_snap(token);
+                };
+            });
+        }
+    }
+
+    pub fn on_sheet_pointer_cancel(&mut self, ev: &PointerEvent) {
+        let matches = self
+            .sheet_drag
+            .as_ref()
+            .map(|drag| drag.id == ev.pointer_id())
+            .unwrap_or(false);
+        if matches {
+            self.cancel_sheet_anim();
+        }
+    }
+
+    fn finish_sheet_close(&mut self, token: u32) {
+        if self.sheet_token != token {
+            return;
+        }
+        let style = self.dom.comments_panel.style();
+        let _ = style.remove_property("transform");
+        let _ = style.remove_property("transition");
+        let _ = style.remove_property("opacity");
+        set_class(&self.dom.comments_panel, "sheet-dragging", false);
+        set_class(&self.dom.comments_panel, "sheet-closing", false);
+        if self.comments_open && self.mode != Mode::Double {
+            self.close_comments_overlay();
+        }
+    }
+
+    fn finish_sheet_snap(&mut self, token: u32) {
+        if self.sheet_token != token {
+            return;
+        }
+        let style = self.dom.comments_panel.style();
+        let _ = style.remove_property("transform");
+        let _ = style.remove_property("transition");
+        let _ = style.remove_property("opacity");
+        set_class(&self.dom.comments_panel, "sheet-dragging", false);
     }
 
     pub fn on_horiz_slider_down(&mut self, ev: &PointerEvent) {
@@ -743,7 +994,7 @@ impl ReaderApp {
     }
 
     fn seek_horiz_from_pointer(&mut self, client_x: f64) {
-        let viewport = &self.dom.single_viewport;
+        let viewport = self.active_single_viewport();
         let track = &self.dom.horiz_progress;
         let track_rect = track.get_bounding_client_rect();
         if track_rect.width() <= 0.0 {
@@ -799,7 +1050,40 @@ impl ReaderApp {
         self.refresh_controls();
     }
 
+    fn update_nav_edge_hover(&self, ev: &PointerEvent) {
+        if ev.pointer_type() == "touch"
+            || !matches!(self.mode, Mode::Single | Mode::Double)
+            || self.end_screen
+            || self.settings_open
+            || self.chapters_open
+            || self.page_jump_open
+            || self.is_narrow()
+            || (self.comments_open && event_path_inside(ev, ".comments-panel"))
+        {
+            set_class(&self.dom.app, "nav-edge-left", false);
+            set_class(&self.dom.app, "nav-edge-right", false);
+            return;
+        }
+        let rect = if self.mode == Mode::Single {
+            self.dom.single_view.get_bounding_client_rect()
+        } else {
+            self.dom.double_view.get_bounding_client_rect()
+        };
+        if rect.width() <= 0.0 {
+            set_class(&self.dom.app, "nav-edge-left", false);
+            set_class(&self.dom.app, "nav-edge-right", false);
+            return;
+        }
+        let rel = (ev.client_x() as f64 - rect.left()) / rect.width();
+        let in_y = (ev.client_y() as f64) >= rect.top() && (ev.client_y() as f64) <= rect.bottom();
+        let left = in_y && rel >= 0.0 && rel < STAGE_EDGE_ZONE;
+        let right = in_y && rel > 1.0 - STAGE_EDGE_ZONE && rel <= 1.0;
+        set_class(&self.dom.app, "nav-edge-left", left);
+        set_class(&self.dom.app, "nav-edge-right", right);
+    }
+
     pub fn on_chrome_pointer_move(&mut self, ev: &PointerEvent) {
+        self.update_nav_edge_hover(ev);
         if !self.is_chrome_overlay() || ev.pointer_type() == "touch" {
             return;
         }
@@ -828,6 +1112,8 @@ impl ReaderApp {
     }
 
     pub fn on_chrome_pointer_leave(&mut self, ev: &PointerEvent) {
+        set_class(&self.dom.app, "nav-edge-left", false);
+        set_class(&self.dom.app, "nav-edge-right", false);
         if !self.is_chrome_overlay() || ev.pointer_type() == "touch" {
             return;
         }
@@ -939,17 +1225,16 @@ impl ReaderApp {
                 }
             }
             if self.fit == Fit::Original {
-                let max_left = self
-                    .dom
-                    .single_viewport
+                let viewport = self.active_single_viewport();
+                let max_left = viewport
                     .scroll_width()
-                    .saturating_sub(self.dom.single_viewport.client_width());
-                let left = self.dom.single_viewport.scroll_left();
+                    .saturating_sub(viewport.client_width());
+                let left = viewport.scroll_left();
                 if left > max_left {
-                    self.dom.single_viewport.set_scroll_left(max_left);
+                    viewport.set_scroll_left(max_left);
                 }
             } else if self.fit == Fit::Width {
-                self.dom.single_viewport.set_scroll_left(0);
+                self.active_single_viewport().set_scroll_left(0);
                 self.update_horiz_slider();
             }
             self.update_horiz_slider();
@@ -964,6 +1249,9 @@ impl ReaderApp {
             self.process_feed_scroll();
         }
         if was_narrow != self.is_narrow() {
+            if !self.is_sheet_layout() {
+                self.cancel_sheet_anim();
+            }
             self.refresh_controls();
         }
     }
@@ -977,10 +1265,10 @@ impl ReaderApp {
         } else {
             None
         };
+        self.cancel_single_animation();
         self.fit = fit;
         self.persist();
-        self.dom
-            .single_viewport
+        self.active_single_viewport()
             .set_class_name(&format!("single-viewport {}", self.fit.css()));
         if self.mode == Mode::Single {
             self.render_single();
@@ -1056,9 +1344,13 @@ impl ReaderApp {
 
     pub fn set_comments_layout_user(&mut self, layout: CommentsLayout) {
         let was_flow = self.is_flow_layout();
+        self.cancel_sheet_anim();
         self.comments_layout = layout;
         self.persist();
         let now_flow = self.is_flow_layout();
+        if was_flow != now_flow {
+            self.cancel_single_animation();
+        }
         if self.mode == Mode::Feed {
             if was_flow || now_flow {
                 let page = self.current_page;

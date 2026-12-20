@@ -1277,6 +1277,40 @@ a {
   display: flex;
 }
 
+.single-frame {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.single-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  touch-action: pan-y;
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  will-change: auto;
+}
+
+.single-layer.center {
+  transform: translate3d(0, 0, 0);
+  pointer-events: auto;
+}
+
+.single-layer.offscreen-left {
+  transform: translate3d(-100%, 0, 0);
+}
+
+.single-layer.offscreen-right {
+  transform: translate3d(100%, 0, 0);
+}
+
+.single-layer.animated {
+  will-change: transform;
+  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 .single-viewport {
   position: absolute;
   inset: 0;
@@ -1416,16 +1450,30 @@ a {
   background: var(--nav-bg);
   color: var(--text);
   box-shadow: var(--shadow-md);
-  opacity: 0.55;
+  opacity: 0;
   transform: translateY(-50%);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
-  transition: opacity 0.18s ease, background-color 0.18s ease, transform 0.18s ease, right 0.22s ease;
+  transition: opacity 0.2s ease, background-color 0.18s ease, transform 0.18s ease, right 0.22s ease;
 }
 
-.stage-nav:hover {
-  background: var(--panel-solid);
-  opacity: 1;
+@media (hover: hover) and (pointer: fine) {
+  .mr-app.nav-edge-left .stage-nav.nav-left,
+  .mr-app.nav-edge-right .stage-nav.nav-right,
+  .stage-nav:hover,
+  .stage-nav:focus-visible {
+    opacity: 1;
+  }
+
+  .stage-nav:hover {
+    background: var(--panel-solid);
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .stage-nav {
+    display: none;
+  }
 }
 
 .stage-nav:active {
@@ -1574,6 +1622,7 @@ a {
   align-items: stretch;
   justify-content: center;
   touch-action: pan-y;
+  overscroll-behavior: contain;
 }
 
 .double-frame {
@@ -1594,6 +1643,7 @@ a {
   padding-right: 18px;
   pointer-events: none;
   touch-action: pan-y;
+  overscroll-behavior: contain;
   transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
   will-change: auto;
@@ -1694,18 +1744,16 @@ a {
   -webkit-user-drag: none;
 }
 
-.spread-img.errored {
+.single-img.errored {
   color: var(--faint);
   font-size: 13px;
   text-align: center;
 }
 
-.double-view .stage-nav {
-  opacity: 0.55;
-}
-
-.double-view:hover .stage-nav {
-  opacity: 0.9;
+.spread-img.errored {
+  color: var(--faint);
+  font-size: 13px;
+  text-align: center;
 }
 
 .chrome-hotspot {
@@ -2212,6 +2260,22 @@ a {
   min-height: var(--flow-stage-h, 300px);
 }
 
+.mr-app.layout-flow.mode-single .single-frame {
+  position: relative;
+  inset: auto;
+  overflow: hidden;
+  min-height: var(--flow-stage-h, 300px);
+}
+
+.mr-app.layout-flow.mode-single .single-layer {
+  position: relative;
+  inset: auto;
+}
+
+.mr-app.layout-flow.mode-single .single-layer[hidden] {
+  display: none;
+}
+
 .mr-app.layout-flow.mode-single .single-viewport {
   position: relative;
   inset: auto;
@@ -2426,6 +2490,31 @@ a {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   animation: comments-sheet-in 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mr-app.comments-open.layout-sheet:not(.mode-double) .comments-panel.sheet-dragging,
+.mr-app.comments-open.layout-sheet:not(.mode-double) .comments-panel.sheet-closing {
+  animation: none;
+}
+
+.mr-app.comments-open.layout-sheet:not(.mode-double) .cp-head {
+  padding-top: 8px;
+  touch-action: none;
+}
+
+.cp-grab {
+  display: none;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 4px;
+  margin: 0 auto 2px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  opacity: 0.7;
+}
+
+.mr-app.comments-open.layout-sheet:not(.mode-double) .cp-grab {
+  display: block;
 }
 
 .mr-app.comments-open.layout-sheet:not(.mode-double) .cp-compose {
@@ -3107,6 +3196,10 @@ a {
 }
 
 @container reader (max-width: 719.98px) {
+  .stage-nav {
+    display: none;
+  }
+
   .mr-app.comments-open.layout-flow:not(.mode-double) .comments-panel,
   .mr-app.comments-open.layout-bottom:not(.mode-double) .comments-panel {
     margin-top: 0;
@@ -3236,6 +3329,7 @@ a {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .single-layer.animated,
   .spread-layer.animated {
     transition: none;
   }

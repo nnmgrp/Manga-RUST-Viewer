@@ -89,9 +89,12 @@ impl ReaderApp {
         if initial && self.current_page == 0 {
             let scroller = self.feed_scroller();
             scroller.set_scroll_top(0);
+            self.feed_last_scroll_y = 0;
         } else {
             self.scroll_feed_to_page(self.current_page);
+            self.feed_last_scroll_y = self.feed_scroller().scroll_top().max(0);
         }
+        self.feed_scroll_accum = 0;
         self.process_feed_scroll();
     }
 
@@ -197,6 +200,46 @@ impl ReaderApp {
                 self.on_page_changed(old_page, best_idx);
             }
             self.refresh_controls();
+        }
+        self.update_chrome_from_feed_scroll(scroller.scroll_top().max(0));
+    }
+
+    fn update_chrome_from_feed_scroll(&mut self, scroll_y: i32) {
+        let dy = scroll_y - self.feed_last_scroll_y;
+        self.feed_last_scroll_y = scroll_y;
+        let mobile_overlay = self.is_chrome_overlay()
+            && !self.chrome_pinned_open()
+            && !(self.comments_open && self.is_sheet_layout())
+            && (self.is_narrow() || render::is_coarse_pointer());
+        if !mobile_overlay {
+            self.feed_scroll_accum = 0;
+            return;
+        }
+        if scroll_y < 24 {
+            self.feed_scroll_accum = 0;
+            if self.chrome_hidden {
+                self.set_chrome_hidden_from_gesture(false);
+            }
+            return;
+        }
+        if dy == 0 {
+            return;
+        }
+        if (dy > 0 && self.feed_scroll_accum < 0) || (dy < 0 && self.feed_scroll_accum > 0) {
+            self.feed_scroll_accum = dy;
+        } else {
+            self.feed_scroll_accum = self.feed_scroll_accum.saturating_add(dy);
+        }
+        if self.feed_scroll_accum > 48 {
+            self.feed_scroll_accum = 0;
+            if !self.chrome_hidden {
+                self.set_chrome_hidden_from_gesture(true);
+            }
+        } else if self.feed_scroll_accum < -48 {
+            self.feed_scroll_accum = 0;
+            if self.chrome_hidden {
+                self.set_chrome_hidden_from_gesture(false);
+            }
         }
     }
 

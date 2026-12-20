@@ -191,6 +191,15 @@ impl ReaderApp {
         main.set_scroll_top(top as i32);
     }
 
+    pub(crate) fn close_comments_overlay(&mut self) {
+        self.save_comments_scroll();
+        self.comments_open = false;
+        self.comments_debounce_timer = None;
+        self.refresh_shell_classes();
+        self.persist();
+        self.refresh_controls();
+    }
+
     pub fn set_comments_open_user(&mut self, open: bool) {
         if self.mode == Mode::Double {
             return;
@@ -198,6 +207,7 @@ impl ReaderApp {
         if open == self.comments_open {
             return;
         }
+        self.cancel_sheet_anim();
         if self.is_flow_layout() {
             if !open {
                 self.comments_open = false;
@@ -230,12 +240,7 @@ impl ReaderApp {
             return;
         }
         if !open {
-            self.save_comments_scroll();
-            self.comments_open = false;
-            self.comments_debounce_timer = None;
-            self.refresh_shell_classes();
-            self.persist();
-            self.refresh_controls();
+            self.close_comments_overlay();
             return;
         }
         self.comments_open = true;

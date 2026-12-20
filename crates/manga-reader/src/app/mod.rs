@@ -467,6 +467,15 @@ pub struct PtrStart {
     pub mode: Mode,
 }
 
+pub struct SheetDrag {
+    pub id: i32,
+    pub start_x: f64,
+    pub start_y: f64,
+    pub dy: f64,
+    pub from_head: bool,
+    pub active: bool,
+}
+
 #[derive(Clone, Copy)]
 pub struct FlowScrollState {
     pub scroll: f64,
@@ -531,8 +540,9 @@ pub struct DomRefs {
     pub page_jump_range: web_sys::HtmlInputElement,
     pub page_jump_grid: HtmlElement,
     pub single_view: HtmlElement,
-    pub single_viewport: HtmlElement,
-    pub single_img: HtmlImageElement,
+    pub single_layers: Vec<HtmlElement>,
+    pub single_viewports: Vec<HtmlElement>,
+    pub single_imgs: Vec<HtmlImageElement>,
     pub horiz_progress: HtmlElement,
     pub horiz_scroll: HtmlElement,
     pub nav_lefts: Vec<HtmlElement>,
@@ -636,6 +646,8 @@ pub struct ReaderApp {
     pub confirm_comment_action: Option<(String, &'static str)>,
     /// Управляемые таймеры вместо Closure::forget().
     pub spread_timer: Option<dom::TimeoutGuard>,
+    pub single_timer: Option<dom::TimeoutGuard>,
+    pub sheet_timer: Option<dom::TimeoutGuard>,
     pub chrome_timer: Option<dom::TimeoutGuard>,
     pub page_urls: Vec<String>,
     pub spreads: Vec<Spread>,
@@ -649,7 +661,14 @@ pub struct ReaderApp {
     pub spread_pending_target: usize,
     pub spread_pending_delta: i32,
     pub spread_pending_incoming: usize,
-    pub single_img_token: u32,
+    pub single_active: usize,
+    pub single_busy: bool,
+    pub single_anim_token: u32,
+    pub single_animating: bool,
+    pub last_single_nav_ms: f64,
+    pub single_pending_target: usize,
+    pub single_pending_delta: i32,
+    pub single_pending_incoming: usize,
     /// Слушатели уровня приложения: живут до detach_listeners().
     pub listeners: ListenerSet,
     /// Слушатели, привязанные к перерисовке конкретных блоков UI.
@@ -657,6 +676,7 @@ pub struct ReaderApp {
     pub chapters_listeners: ListenerSet,
     pub feed_listeners: ListenerSet,
     pub spread_listeners: ListenerSet,
+    pub single_listeners: ListenerSet,
     pub end_listeners: ListenerSet,
     /// Манифест, переданный из JS через set_manifest_data (без URL).
     pub inline_manifest: Option<Manifest>,
@@ -695,11 +715,15 @@ pub struct ReaderApp {
     pub feed_pages: Vec<FeedPage>,
     pub feed_current: usize,
     pub feed_raf_pending: bool,
+    pub feed_last_scroll_y: i32,
+    pub feed_scroll_accum: i32,
     pub preload_imgs: HashMap<usize, HtmlImageElement>,
     pub ptr_start: Option<PtrStart>,
     /// Во время жеста появился второй палец (пинч/мультитач): жест отменён
     /// до отпускания основного указателя.
     pub ptr_multi: bool,
+    pub sheet_drag: Option<SheetDrag>,
+    pub sheet_token: u32,
     pub slider_dragging: bool,
     pub explicit_mode: Option<Mode>,
     pub explicit_direction: Option<Direction>,
@@ -785,14 +809,18 @@ impl ReaderApp {
             .unwrap_or(FeedWidth::Standard);
         let explicit_mode = get("mode").as_deref().and_then(Mode::parse);
         let explicit_direction = get("direction").as_deref().and_then(Direction::parse);
-        let explicit_comments_open = get("comments").and_then(|value| match value.as_str() {
-            "open" | "1" | "true" | "on" => Some(true),
-            "closed" | "0" | "false" | "off" => Some(false),
-            _ => None,
-        });
-        let comments_open = explicit_comments_open
-            .or(stored.comments_open)
-            .unwrap_or_else(|| viewport_width_hint(&host) >= 1080);
+        let explicit_comments_open =
+            get("comments").and_then(|value| match value.trim().to_ascii_lowercase().as_str() {
+                "open" | "1" | "true" | "on" => Some(true),
+                "closed" | "0" | "false" | "off" => Some(false),
+                _ => None,
+            });
+        let initial_width = viewport_width_hint(&host);
+        let comments_open = match explicit_comments_open {
+            Some(explicit) => explicit,
+            None if initial_width < 720 => false,
+            None => stored.comments_open.unwrap_or(initial_width >= 1080),
+        };
         let comments_enabled = !matches!(
             get("comments").as_deref().map(str::trim),
             Some("off" | "0" | "false" | "no")
@@ -888,6 +916,8 @@ impl ReaderApp {
             open_comment_menu: None,
             confirm_comment_action: None,
             spread_timer: None,
+            single_timer: None,
+            sheet_timer: None,
             chrome_timer: None,
             page_urls: Vec::new(),
             spreads: Vec::new(),
@@ -901,12 +931,20 @@ impl ReaderApp {
             spread_pending_target: 0,
             spread_pending_delta: 0,
             spread_pending_incoming: 1,
-            single_img_token: 0,
+            single_active: 0,
+            single_busy: false,
+            single_anim_token: 0,
+            single_animating: false,
+            last_single_nav_ms: 0.0,
+            single_pending_target: 0,
+            single_pending_delta: 0,
+            single_pending_incoming: 1,
             listeners: ListenerSet::default(),
             comments_listeners: ListenerSet::default(),
             chapters_listeners: ListenerSet::default(),
             feed_listeners: ListenerSet::default(),
             spread_listeners: ListenerSet::default(),
+            single_listeners: ListenerSet::default(),
             end_listeners: ListenerSet::default(),
             inline_manifest: None,
             emitted_page: None,
@@ -943,9 +981,13 @@ impl ReaderApp {
             feed_pages: Vec::new(),
             feed_current: 0,
             feed_raf_pending: false,
+            feed_last_scroll_y: 0,
+            feed_scroll_accum: 0,
             preload_imgs: HashMap::new(),
             ptr_start: None,
             ptr_multi: false,
+            sheet_drag: None,
+            sheet_token: 0,
             slider_dragging: false,
             explicit_mode,
             explicit_direction,
@@ -1289,6 +1331,8 @@ impl ReaderApp {
         set_hidden(&self.dom.chapter_capsule_label, true);
         set_text(&self.dom.chapter_capsule_label, "");
         self.reset_spread_layers();
+        self.reset_single_layers();
+        self.cancel_sheet_anim();
         self.refresh_shell_classes();
         self.refresh_controls();
         self.refresh_overlays();
@@ -1315,12 +1359,15 @@ impl ReaderApp {
     /// остаются в памяти после каждого mount/unmount.
     pub fn detach_listeners(&mut self) {
         self.spread_timer = None;
+        self.single_timer = None;
+        self.sheet_timer = None;
         self.chrome_timer = None;
         self.listeners.clear();
         self.comments_listeners.clear();
         self.chapters_listeners.clear();
         self.feed_listeners.clear();
         self.spread_listeners.clear();
+        self.single_listeners.clear();
         self.end_listeners.clear();
         APPS.with(|registry| {
             registry
@@ -1723,8 +1770,17 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
   <main class="mr-main">
     <section class="mr-stage">
       <div class="single-view">
-        <div class="single-viewport fit-height">
-          <div class="single-canvas"><img class="single-img" alt="Страница" draggable="false"></div>
+        <div class="single-frame">
+          <div class="single-layer center">
+            <div class="single-viewport fit-height">
+              <div class="single-canvas"><img class="single-img" alt="Страница" draggable="false"></div>
+            </div>
+          </div>
+          <div class="single-layer" hidden>
+            <div class="single-viewport fit-height">
+              <div class="single-canvas"><img class="single-img" alt="Страница" draggable="false"></div>
+            </div>
+          </div>
         </div>
         <div class="horiz-scroll" hidden>
           <div class="horiz-track"></div>
@@ -1777,6 +1833,7 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
     </section>
     <aside class="comments-panel" aria-label="Комментарии">
       <div class="cp-head">
+        <div class="cp-grab" aria-hidden="true"></div>
         <div class="cp-top">
           <div class="cp-title-wrap"><span class="cp-title">Комментарии</span><span class="cp-total">0</span></div>
           <button type="button" class="icon-btn cp-close" title="Скрыть комментарии" aria-label="Скрыть комментарии">{i_x}</button>
@@ -1973,8 +2030,12 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
     let page_jump_range = qs::<web_sys::HtmlInputElement>(root, ".page-jump-range");
     let page_jump_grid = qs::<HtmlElement>(root, ".page-jump-grid");
     let single_view = qs::<HtmlElement>(root, ".single-view");
-    let single_viewport = qs::<HtmlElement>(root, ".single-viewport");
-    let single_img = qs::<HtmlImageElement>(root, ".single-img");
+    let single_layers = qsa(root, ".single-layer");
+    let single_viewports = qsa(root, ".single-viewport");
+    let single_imgs: Vec<HtmlImageElement> = qsa(root, ".single-img")
+        .into_iter()
+        .map(|el| el.unchecked_into())
+        .collect();
     let horiz_progress = qs::<HtmlElement>(root, ".horiz-scroll");
     let horiz_scroll = qs::<HtmlElement>(root, ".horiz-thumb");
     let nav_lefts = qsa(root, ".nav-left");
@@ -2068,8 +2129,9 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
         page_jump_range,
         page_jump_grid,
         single_view,
-        single_viewport,
-        single_img,
+        single_layers,
+        single_viewports,
+        single_imgs,
         horiz_progress,
         horiz_scroll,
         nav_lefts,
@@ -2246,6 +2308,7 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
             sp_appearance_btn: app.dom.sp_appearance_btn.clone(),
             sp_back_btn: app.dom.sp_back_btn.clone(),
             reset_appearance_btn: app.dom.reset_appearance_btn.clone(),
+            comments_panel: app.dom.comments_panel.clone(),
             comments_toggle: app.dom.comments_toggle.clone(),
             cp_close: app.dom.cp_close.clone(),
             cp_pending: app.dom.cp_pending.clone(),
@@ -2256,9 +2319,9 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
             retry_btn: app.dom.retry_btn.clone(),
             feed_scroll: app.dom.feed_scroll.clone(),
             main: app.dom.main.clone(),
-            single_img: app.dom.single_img.clone(),
+            single_imgs: app.dom.single_imgs.clone(),
             single_view: app.dom.single_view.clone(),
-            single_viewport: app.dom.single_viewport.clone(),
+            single_viewports: app.dom.single_viewports.clone(),
             horiz_progress: app.dom.horiz_progress.clone(),
             double_view: app.dom.double_view.clone(),
             page_jump_wrap: app.dom.page_jump_wrap.clone(),
@@ -2686,10 +2749,12 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
             start_manifest_load(&rc);
         });
     }
-    {
+    for (idx, image) in refs.single_imgs.iter().enumerate() {
         let rc = rc.clone();
-        listeners.push(&refs.single_img, "error", move |_ev: web_sys::Event| {
-            rc.borrow_mut().on_single_image_error();
+        listeners.push(image, "error", move |_ev: web_sys::Event| {
+            if let Ok(mut app) = rc.try_borrow_mut() {
+                app.on_single_image_error(idx);
+            }
         });
     }
     {
@@ -2704,23 +2769,33 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
             rc.borrow_mut().on_main_scroll();
         });
     }
-    {
-        let rc = rc.clone();
-        listeners.push(
-            &refs.single_viewport,
-            "scroll",
-            move |_ev: web_sys::Event| {
-                rc.borrow_mut().on_single_hscroll();
-            },
-        );
+    for (idx, viewport) in refs.single_viewports.iter().enumerate() {
+        {
+            let rc = rc.clone();
+            listeners.push(viewport, "scroll", move |_ev: web_sys::Event| {
+                if let Ok(mut app) = rc.try_borrow_mut() {
+                    app.on_single_hscroll(idx);
+                }
+            });
+        }
+        {
+            let rc = rc.clone();
+            listeners.push(viewport, "wheel", move |ev: web_sys::WheelEvent| {
+                if let Ok(mut app) = rc.try_borrow_mut() {
+                    app.on_single_flow_wheel(&ev);
+                }
+            });
+        }
     }
     {
         let rc = rc.clone();
         listeners.push(
-            &refs.single_viewport,
-            "wheel",
-            move |ev: web_sys::WheelEvent| {
-                rc.borrow_mut().on_single_flow_wheel(&ev);
+            &refs.comments_panel,
+            "pointerdown",
+            move |ev: PointerEvent| {
+                if let Ok(mut app) = rc.try_borrow_mut() {
+                    app.on_sheet_pointer_down(&ev);
+                }
             },
         );
     }
@@ -2739,23 +2814,32 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
         let win_obj = dom::window();
         let win: &EventTarget = win_obj.unchecked_ref();
         listeners.push(win, "pointermove", move |ev: PointerEvent| {
-            rc.borrow_mut().on_horiz_slider_move(&ev);
+            if let Ok(mut app) = rc.try_borrow_mut() {
+                app.on_horiz_slider_move(&ev);
+                app.on_sheet_pointer_move(&ev);
+            }
         });
     }
     {
         let rc = rc.clone();
         let win_obj = dom::window();
         let win: &EventTarget = win_obj.unchecked_ref();
-        listeners.push(win, "pointerup", move |_ev: PointerEvent| {
-            rc.borrow_mut().on_horiz_slider_up();
+        listeners.push(win, "pointerup", move |ev: PointerEvent| {
+            if let Ok(mut app) = rc.try_borrow_mut() {
+                app.on_horiz_slider_up();
+                app.on_sheet_pointer_up(&ev);
+            }
         });
     }
     {
         let rc = rc.clone();
         let win_obj = dom::window();
         let win: &EventTarget = win_obj.unchecked_ref();
-        listeners.push(win, "pointercancel", move |_ev: PointerEvent| {
-            rc.borrow_mut().on_horiz_slider_up();
+        listeners.push(win, "pointercancel", move |ev: PointerEvent| {
+            if let Ok(mut app) = rc.try_borrow_mut() {
+                app.on_horiz_slider_up();
+                app.on_sheet_pointer_cancel(&ev);
+            }
         });
     }
     for (view, mode) in [
@@ -2818,6 +2902,7 @@ struct EventRefs {
     sp_appearance_btn: HtmlElement,
     sp_back_btn: HtmlElement,
     reset_appearance_btn: HtmlElement,
+    comments_panel: HtmlElement,
     comments_toggle: HtmlElement,
     cp_close: HtmlElement,
     cp_pending: HtmlElement,
@@ -2828,9 +2913,9 @@ struct EventRefs {
     retry_btn: HtmlElement,
     feed_scroll: HtmlElement,
     main: HtmlElement,
-    single_img: HtmlImageElement,
+    single_imgs: Vec<HtmlImageElement>,
     single_view: HtmlElement,
-    single_viewport: HtmlElement,
+    single_viewports: Vec<HtmlElement>,
     horiz_progress: HtmlElement,
     double_view: HtmlElement,
     page_jump_wrap: HtmlElement,
