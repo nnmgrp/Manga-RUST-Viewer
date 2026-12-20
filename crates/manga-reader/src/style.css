@@ -743,14 +743,15 @@ a {
   border-radius: 999px;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--text);
+  color: var(--jump-color, var(--text));
   font-size: 12.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  opacity: 0.72;
+  letter-spacing: 0.04em;
+  opacity: 0.9;
   paint-order: stroke fill;
-  -webkit-text-stroke: 3.5px var(--jump-halo, var(--stage));
-  text-shadow: 0 0 6px var(--jump-halo, var(--stage));
+  -webkit-text-stroke: 2px var(--jump-halo, var(--stage));
+  text-shadow: none;
   transition: opacity 0.25s ease, background-color 0.25s ease,
     border-color 0.25s ease, box-shadow 0.25s ease;
 }
@@ -764,6 +765,7 @@ a {
   box-shadow: var(--shadow-sm);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
+  color: var(--text);
   -webkit-text-stroke: 0;
   text-shadow: none;
 }
@@ -892,12 +894,16 @@ a {
   position: absolute;
   left: 0;
   right: 0;
-  height: 2px;
+  height: 3px;
   overflow: hidden;
-  background: transparent;
+  background: rgba(128, 128, 128, 0.22);
   pointer-events: none;
   z-index: 24;
   transition: transform 0.7s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.mr-app.has-stage-bg .progress-track {
+  background: color-mix(in srgb, var(--text) 14%, transparent);
 }
 
 .progress-bottom .progress-track {
@@ -917,10 +923,10 @@ a {
 
 .progress-fill {
   width: 0;
-  height: 100%;
+  height: 3px;
   border-radius: 0 2px 2px 0;
   background: var(--accent);
-  opacity: 0.55;
+  opacity: 0.9;
   transition: width 0.25s ease;
 }
 
@@ -1292,7 +1298,10 @@ a {
 .fit-height .single-canvas {
   width: 100%;
   height: 100%;
-  padding: 16px 18px;
+  padding-top: 3px;
+  padding-bottom: 3px;
+  padding-left: 18px;
+  padding-right: 18px;
 }
 
 .fit-height .single-img {
@@ -1568,7 +1577,10 @@ a {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px 18px;
+  padding-top: 3px;
+  padding-bottom: 3px;
+  padding-left: 18px;
+  padding-right: 18px;
   pointer-events: none;
   transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
@@ -3047,11 +3059,11 @@ a {
   }
 
   .fit-height .single-canvas {
-    padding: 10px;
+    padding: 3px 10px;
   }
 
   .spread-layer {
-    padding: 10px 8px;
+    padding: 3px 8px;
   }
 
   .spread {

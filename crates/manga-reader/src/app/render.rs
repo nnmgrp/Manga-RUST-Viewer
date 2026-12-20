@@ -85,13 +85,30 @@ impl ReaderApp {
             0.0
         };
         let _ = style.set_property("--stage-custom-alpha", &format!("{alpha:.2}"));
-        if self.stage_bg.is_some() && self.stage_bg_alpha > 0 {
-            let _ = style.set_property(
-                "--jump-halo",
-                "color-mix(in srgb, var(--stage) 82%, transparent)",
-            );
+        let jump_palette = if self.stage_bg_alpha >= 35 {
+            match self.stage_bg.as_deref() {
+                Some(value) if value.starts_with("preset:") => Some(("#f2f3f6", "#0b0c10")),
+                Some(value) => relative_luminance(value).map(|lum| {
+                    if lum < 0.45 {
+                        ("#f2f3f6", "#0b0c10")
+                    } else {
+                        ("#15171c", "#ffffff")
+                    }
+                }),
+                None => None,
+            }
         } else {
-            let _ = style.remove_property("--jump-halo");
+            None
+        };
+        match jump_palette {
+            Some((color, halo)) => {
+                let _ = style.set_property("--jump-color", color);
+                let _ = style.set_property("--jump-halo", halo);
+            }
+            None => {
+                let _ = style.remove_property("--jump-color");
+                let _ = style.remove_property("--jump-halo");
+            }
         }
         if self.page_brightness < 100 {
             let _ = style.set_property(
@@ -978,6 +995,22 @@ fn wait_image_loaded(image: &HtmlImageElement) -> js_sys::Promise {
         let _ = img.add_event_listener_with_callback("load", on_load.unchecked_ref());
         let _ = img.add_event_listener_with_callback("error", on_error.unchecked_ref());
     })
+}
+
+fn relative_luminance(hex: &str) -> Option<f64> {
+    let normalized = parse_hex_color(hex)?;
+    let channel = |start: usize| -> Option<f64> {
+        let value = u8::from_str_radix(normalized.get(start..start + 2)?, 16).ok()? as f64 / 255.0;
+        Some(if value <= 0.03928 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        })
+    };
+    let r = channel(1)?;
+    let g = channel(3)?;
+    let b = channel(5)?;
+    Some(0.2126 * r + 0.7152 * g + 0.0722 * b)
 }
 
 fn prefers_reduced_motion() -> bool {
