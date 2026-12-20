@@ -1011,6 +1011,7 @@ impl ReaderApp {
     }
 
     pub fn reset_spread_layers(&mut self) {
+        self.reset_zoom();
         self.spread_listeners.clear();
         self.cancel_spread_animation();
         for layer in &self.dom.spread_layers {
@@ -1177,6 +1178,7 @@ impl ReaderApp {
             self.cancel_spread_animation();
             return;
         }
+        self.reset_zoom();
         let outgoing_layer = self.dom.spread_layers[active].clone();
         let incoming_layer = self.dom.spread_layers[incoming].clone();
         let content_shift = if self.direction == Direction::Rtl {

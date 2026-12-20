@@ -168,6 +168,17 @@ impl ReaderApp {
         self.refresh_fullscreen_ui();
     }
 
+    pub fn can_pinch_zoom(&self) -> bool {
+        if !self.is_touch_ui() || self.end_screen {
+            return false;
+        }
+        match self.mode {
+            Mode::Single => !self.is_flow_layout() && self.effective_fit() != Fit::Original,
+            Mode::Double => true,
+            Mode::Feed => false,
+        }
+    }
+
     fn active_single_img(&self) -> Option<&web_sys::HtmlImageElement> {
         let idx = self
             .single_active
@@ -175,16 +186,67 @@ impl ReaderApp {
         self.dom.single_imgs.get(idx)
     }
 
-    fn max_zoom_scale(&self) -> f64 {
+    fn active_spread_el(&self) -> Option<HtmlElement> {
+        let idx = self
+            .spread_active
+            .min(self.dom.spread_layers.len().saturating_sub(1));
+        self.dom
+            .spread_layers
+            .get(idx)?
+            .query_selector(".spread")
+            .ok()
+            .flatten()
+            .and_then(|el| el.dyn_into::<HtmlElement>().ok())
+    }
+
+    fn zoom_viewport_rect(&self) -> web_sys::DomRect {
+        if self.mode == Mode::Double {
+            self.dom.double_view.get_bounding_client_rect()
+        } else {
+            self.active_single_viewport().get_bounding_client_rect()
+        }
+    }
+
+    /// Возвращает `(ren_w, ren_h, max_scale)` для активного изображения или разворота.
+    fn zoom_content_bounds(&self) -> (f64, f64, f64) {
+        if self.mode == Mode::Double {
+            let Some(spread) = self.active_spread_el() else {
+                return (0.0, 0.0, 1.0);
+            };
+            let imgs: Vec<web_sys::HtmlImageElement> = qsa(&spread, ".spread-img")
+                .into_iter()
+                .filter_map(|el| el.dyn_into::<web_sys::HtmlImageElement>().ok())
+                .collect();
+            if imgs.is_empty() {
+                return (0.0, 0.0, 1.0);
+            }
+            let mut ren_w = 0.0f64;
+            let mut ren_h = 0.0f64;
+            let mut max_scale = 1.0f64;
+            for img in imgs {
+                let nat_w = img.natural_width() as f64;
+                let nat_h = img.natural_height() as f64;
+                let box_w = img.client_width() as f64;
+                let box_h = img.client_height() as f64;
+                let (rw, rh, ms) = contain_zoom_bounds(nat_w, nat_h, box_w, box_h);
+                ren_w += rw;
+                ren_h = ren_h.max(rh);
+                max_scale = max_scale.max(ms);
+            }
+            return (ren_w, ren_h, max_scale);
+        }
         let Some(img) = self.active_single_img() else {
-            return 1.0;
+            return (0.0, 0.0, 1.0);
         };
         let nat_w = img.natural_width() as f64;
-        let base_w = img.client_width() as f64;
-        if nat_w <= 0.0 || base_w <= 0.0 {
-            return 1.0;
-        }
-        (nat_w / base_w).clamp(1.0, 4.0)
+        let nat_h = img.natural_height() as f64;
+        let box_w = img.client_width() as f64;
+        let box_h = img.client_height() as f64;
+        contain_zoom_bounds(nat_w, nat_h, box_w, box_h)
+    }
+
+    fn max_zoom_scale(&self) -> f64 {
+        self.zoom_content_bounds().2
     }
 
     fn clamp_zoom_translation(&mut self) {
@@ -194,37 +256,48 @@ impl ReaderApp {
             self.zoom_ty = 0.0;
             return;
         }
-        let Some(img) = self.active_single_img() else {
+        let (ren_w, ren_h, _) = self.zoom_content_bounds();
+        if ren_w <= 0.0 || ren_h <= 0.0 {
             self.zoom_tx = 0.0;
             self.zoom_ty = 0.0;
             return;
-        };
-        let vp_rect = self.active_single_viewport().get_bounding_client_rect();
-        let img_w = img.client_width() as f64;
-        let img_h = img.client_height() as f64;
-        let max_tx = ((img_w * self.zoom_scale - vp_rect.width()) * 0.5).max(0.0);
-        let max_ty = ((img_h * self.zoom_scale - vp_rect.height()) * 0.5).max(0.0);
+        }
+        let vp_rect = self.zoom_viewport_rect();
+        let max_tx = ((ren_w * self.zoom_scale - vp_rect.width()) * 0.5).max(0.0);
+        let max_ty = ((ren_h * self.zoom_scale - vp_rect.height()) * 0.5).max(0.0);
         self.zoom_tx = self.zoom_tx.clamp(-max_tx, max_tx);
         self.zoom_ty = self.zoom_ty.clamp(-max_ty, max_ty);
     }
 
     fn apply_zoom_transform(&self) {
         let zoomed = self.zoom_scale > 1.01;
+        let transform = format!(
+            "translate3d({:.1}px, {:.1}px, 0) scale({:.4})",
+            self.zoom_tx, self.zoom_ty, self.zoom_scale
+        );
         set_class(&self.dom.app, "is-zoomed", zoomed);
         for (idx, img) in self.dom.single_imgs.iter().enumerate() {
             let style = img.style();
-            if zoomed && idx == self.single_active {
+            if zoomed && self.mode == Mode::Single && idx == self.single_active {
                 let _ = style.set_property("transform-origin", "center center");
-                let _ = style.set_property(
-                    "transform",
-                    &format!(
-                        "translate3d({:.1}px, {:.1}px, 0) scale({:.4})",
-                        self.zoom_tx, self.zoom_ty, self.zoom_scale
-                    ),
-                );
+                let _ = style.set_property("transform", &transform);
             } else {
                 let _ = style.remove_property("transform");
                 let _ = style.remove_property("transform-origin");
+            }
+        }
+        for (idx, layer) in self.dom.spread_layers.iter().enumerate() {
+            if let Ok(Some(el)) = layer.query_selector(".spread") {
+                if let Ok(spread) = el.dyn_into::<HtmlElement>() {
+                    let style = spread.style();
+                    if zoomed && self.mode == Mode::Double && idx == self.spread_active {
+                        let _ = style.set_property("transform-origin", "center center");
+                        let _ = style.set_property("transform", &transform);
+                    } else {
+                        let _ = style.remove_property("transform");
+                        let _ = style.remove_property("transform-origin");
+                    }
+                }
             }
         }
     }
@@ -979,16 +1052,11 @@ impl ReaderApp {
         }
         let touches = ev.touches();
         if touches.length() >= 2 {
-            // Второй палец: отменяем обычный свайп; на телефонах запускаем пинч-зум до 1:1.
+            // Второй палец: отменяем обычный свайп; на таче запускаем пинч-зум до 1:1.
             self.touch_multi = true;
             self.touch_state = None;
             self.pan_active = false;
-            if self.is_touch_portrait()
-                && self.mode == Mode::Single
-                && !self.is_flow_layout()
-                && !self.end_screen
-                && !target_inside(ev.target().as_ref(), STAGE_GESTURE_IGNORE)
-            {
+            if self.can_pinch_zoom() && !target_inside(ev.target().as_ref(), STAGE_GESTURE_IGNORE) {
                 if let (Some(t0), Some(t1)) = (touches.get(0), touches.get(1)) {
                     let x0 = t0.client_x() as f64;
                     let y0 = t0.client_y() as f64;
@@ -1023,11 +1091,7 @@ impl ReaderApp {
         };
         let tx = touch.client_x() as f64;
         let ty = touch.client_y() as f64;
-        if self.is_touch_portrait()
-            && self.mode == Mode::Single
-            && !self.is_flow_layout()
-            && self.zoom_scale > 1.01
-        {
+        if self.can_pinch_zoom() && self.zoom_scale > 1.01 {
             self.pan_active = false;
             self.pan_last_x = tx;
             self.pan_last_y = ty;
@@ -1049,11 +1113,7 @@ impl ReaderApp {
             self.touch_multi = true;
             self.touch_state = None;
             self.pan_active = false;
-            if self.is_touch_portrait()
-                && self.mode == Mode::Single
-                && !self.is_flow_layout()
-                && !self.end_screen
-            {
+            if self.can_pinch_zoom() {
                 if ev.cancelable() {
                     ev.prevent_default();
                 }
@@ -1082,7 +1142,7 @@ impl ReaderApp {
                         self.zoom_tx = 0.0;
                         self.zoom_ty = 0.0;
                     } else {
-                        let vp_rect = self.active_single_viewport().get_bounding_client_rect();
+                        let vp_rect = self.zoom_viewport_rect();
                         let cx = vp_rect.left() + vp_rect.width() * 0.5;
                         let cy = vp_rect.top() + vp_rect.height() * 0.5;
                         let factor = next_scale / self.pinch_start_scale.max(0.01);
@@ -1121,11 +1181,7 @@ impl ReaderApp {
         };
         let cx = touch.client_x() as f64;
         let cy = touch.client_y() as f64;
-        if self.is_touch_portrait()
-            && self.mode == Mode::Single
-            && !self.is_flow_layout()
-            && self.zoom_scale > 1.01
-        {
+        if self.can_pinch_zoom() && self.zoom_scale > 1.01 {
             if ev.cancelable() {
                 ev.prevent_default();
             }
@@ -1215,11 +1271,7 @@ impl ReaderApp {
         let end_x = touch.client_x() as f64;
         let end_y = touch.client_y() as f64;
         let prev_hidden = self.chrome_hidden;
-        if self.is_touch_portrait()
-            && self.mode == Mode::Single
-            && !self.is_flow_layout()
-            && self.zoom_scale > 1.01
-        {
+        if self.can_pinch_zoom() && self.zoom_scale > 1.01 {
             if !was_panning {
                 let dt = now - state.time;
                 if (end_x - state.x).abs() < 10.0
@@ -1882,7 +1934,7 @@ impl ReaderApp {
             let eff_fit = self.effective_fit();
             self.active_single_viewport()
                 .set_class_name(&format!("single-viewport {}", eff_fit.css()));
-            if !self.is_touch_portrait() {
+            if !self.can_pinch_zoom() {
                 self.reset_zoom();
             } else if self.zoom_scale > 1.01 {
                 self.clamp_zoom_translation();
@@ -1918,6 +1970,12 @@ impl ReaderApp {
             }
             self.process_feed_scroll();
         } else {
+            if !self.can_pinch_zoom() {
+                self.reset_zoom();
+            } else if self.zoom_scale > 1.01 {
+                self.clamp_zoom_translation();
+                self.apply_zoom_transform();
+            }
             self.refresh_shell_classes();
         }
         self.refresh_fullscreen_ui();
@@ -2412,4 +2470,49 @@ fn find_touch(list: &web_sys::TouchList, id: i32) -> Option<web_sys::Touch> {
         }
     }
     None
+}
+
+/// Вычисляет реальные размеры отрисованного изображения внутри контейнера с `object-fit: contain`
+/// и максимальный коэффициент масштабирования до CSS 1:1 (ограниченный диапазоном 1.0..=4.0).
+pub(crate) fn contain_zoom_bounds(
+    nat_w: f64,
+    nat_h: f64,
+    box_w: f64,
+    box_h: f64,
+) -> (f64, f64, f64) {
+    if nat_w <= 0.0 || nat_h <= 0.0 || box_w <= 0.0 || box_h <= 0.0 {
+        return (box_w.max(0.0), box_h.max(0.0), 1.0);
+    }
+    let scale = (box_w / nat_w).min(box_h / nat_h);
+    let ren_w = nat_w * scale;
+    let ren_h = nat_h * scale;
+    let max_scale = (1.0 / scale).clamp(1.0, 4.0);
+    (ren_w, ren_h, max_scale)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::contain_zoom_bounds;
+
+    #[test]
+    fn contain_zoom_bounds_handles_portrait_and_landscape_fit_height() {
+        let (rw, rh, ms) = contain_zoom_bounds(2000.0, 2832.0, 764.0, 1200.0);
+        assert!((rw - 764.0).abs() < 0.01);
+        assert!((rh - 1081.824).abs() < 0.1);
+        assert!((ms - 2000.0 / 764.0).abs() < 0.01);
+
+        // Узкий скан в широком альбомном окне: раньше nat_w/box_w давал <1.0 и блокировал зум.
+        let (lrw, lrh, lms) = contain_zoom_bounds(1200.0, 1706.0, 1309.0, 647.0);
+        assert!((lrh - 647.0).abs() < 0.01);
+        assert!((lrw - 455.10).abs() < 0.1);
+        assert!((lms - 1706.0 / 647.0).abs() < 0.01);
+
+        // Верхний предел 4.0 и безопасный fallback при нулях.
+        let (_, _, capped) = contain_zoom_bounds(3500.0, 4000.0, 900.0, 600.0);
+        assert!((capped - 4.0).abs() < 0.001);
+        assert_eq!(
+            contain_zoom_bounds(0.0, 100.0, 800.0, 600.0),
+            (800.0, 600.0, 1.0)
+        );
+    }
 }

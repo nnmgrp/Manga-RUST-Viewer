@@ -1929,8 +1929,14 @@ textarea,
   display: none;
 }
 
-.mr-app.is-zoomed .single-img {
+.mr-app.is-zoomed .single-img,
+.mr-app.is-zoomed .spread {
   will-change: transform;
+}
+
+.mr-app.is-zoomed .single-viewport,
+.mr-app.is-zoomed .double-view {
+  touch-action: none;
 }
 
 @media (hover: none), (pointer: coarse) {
