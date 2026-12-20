@@ -649,6 +649,7 @@ pub struct ReaderApp {
     pub single_timer: Option<dom::TimeoutGuard>,
     pub sheet_timer: Option<dom::TimeoutGuard>,
     pub chrome_timer: Option<dom::TimeoutGuard>,
+    pub input_focus_timer: Option<dom::TimeoutGuard>,
     pub page_urls: Vec<String>,
     pub spreads: Vec<Spread>,
     pub spread_index: usize,
@@ -920,6 +921,7 @@ impl ReaderApp {
             single_timer: None,
             sheet_timer: None,
             chrome_timer: None,
+            input_focus_timer: None,
             page_urls: Vec::new(),
             spreads: Vec::new(),
             spread_index: 0,
@@ -2729,6 +2731,46 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
             ev.prevent_default();
             submit_comment();
         });
+        let rc_for_focus = rc.clone();
+        let input_for_focus = input_for_form.clone();
+        let compose_for_focus = compose.clone();
+        listeners.push(&input_for_form, "focus", move |_ev: web_sys::Event| {
+            let Ok(mut app) = rc_for_focus.try_borrow_mut() else {
+                return;
+            };
+            if !app.is_narrow() && !app.is_sheet_layout() {
+                return;
+            }
+            let weak = app.self_ref.clone();
+            let input_check = input_for_focus.clone();
+            let compose_target = compose_for_focus.clone();
+            app.input_focus_timer = dom::TimeoutGuard::new(150, move || {
+                let Some(rc) = weak.upgrade() else {
+                    return;
+                };
+                let Ok(app) = rc.try_borrow() else {
+                    return;
+                };
+                let still_focused = app
+                    .shadow
+                    .active_element()
+                    .map(|el| {
+                        let expected: &web_sys::Node = input_check.unchecked_ref();
+                        el.is_same_node(Some(expected))
+                    })
+                    .unwrap_or(false);
+                if still_focused {
+                    let opts = web_sys::ScrollIntoViewOptions::new();
+                    opts.set_block(web_sys::ScrollLogicalPosition::Nearest);
+                    opts.set_behavior(if render::prefers_reduced_motion() {
+                        web_sys::ScrollBehavior::Auto
+                    } else {
+                        web_sys::ScrollBehavior::Smooth
+                    });
+                    compose_target.scroll_into_view_with_scroll_into_view_options(&opts);
+                }
+            });
+        });
     }
     for btn in refs.nav_lefts {
         let rc = rc.clone();
@@ -2830,6 +2872,7 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
             if let Ok(mut app) = rc.try_borrow_mut() {
                 app.on_horiz_slider_up();
                 app.on_sheet_pointer_up(&ev);
+                app.on_stage_pointer_up(&ev);
             }
         });
     }
@@ -2841,6 +2884,7 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
             if let Ok(mut app) = rc.try_borrow_mut() {
                 app.on_horiz_slider_up();
                 app.on_sheet_pointer_cancel(&ev);
+                app.on_stage_pointer_cancel(&ev);
             }
         });
     }

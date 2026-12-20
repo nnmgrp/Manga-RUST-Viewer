@@ -5,7 +5,7 @@ use crate::dom::set_class;
 /// Минимальный горизонтальный сдвиг свайпа (px).
 const SWIPE_MIN_DX: f64 = 40.0;
 /// Свайп засчитывается, только если |dx| > |dy| * ratio (дрожание пальца по вертикали).
-const SWIPE_AXIS_RATIO: f64 = 1.25;
+const SWIPE_AXIS_RATIO: f64 = 1.15;
 /// Доля ширины сцены слева/справа под тап-листание.
 const STAGE_EDGE_ZONE: f64 = 0.25;
 /// Цели, по которым тап/свайп сцены не обрабатывается.
@@ -704,6 +704,7 @@ impl ReaderApp {
             return;
         }
         let can_vertical_chrome_swipe = self.is_chrome_overlay()
+            && !self.is_flow_layout()
             && !self.chrome_pinned_open()
             && !(self.comments_open && self.is_sheet_layout())
             && ((self.mode == Mode::Single && self.fit == Fit::Height)

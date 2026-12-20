@@ -43,6 +43,8 @@ features = [
   "MediaQueryList",
   "Navigator",
   "ScrollBehavior",
+  "ScrollIntoViewOptions",
+  "ScrollLogicalPosition",
   "ScrollToOptions",
   "WheelEvent",
   "FocusOptions",
