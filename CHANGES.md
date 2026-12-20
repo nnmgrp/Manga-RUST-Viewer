@@ -51,9 +51,10 @@
   `.page-jump` и поповером `.page-jump-pop` (поле номера + `/ total`, кнопка «Перейти»,
   ползунок с живым переходом, сетка номеров 5 колонок с подсветкой активной и прокруткой
   к ней). Скрывается при `total_pages() == 0`, загрузке, ошибке и экране конца главы.
-- Кнопка расширена `padding: 5px`; `.page-jump-face` без рамки/фона с контуром в цвет сцены
-  (`-webkit-text-stroke` / `text-shadow` от `--jump-halo`), при наведении/фокусе/открытии —
-  капсула на `--nav-bg`. При кастомном фоне сцены задаётся
+- Кнопка расширена `padding: 5px 10px`; `.page-jump-face` без рамки/фона, `color: var(--jump-color, var(--text))`,
+  `opacity: 0.9`, `letter-spacing: 0.04em`, чёткий контур `-webkit-text-stroke: 2px var(--jump-halo, var(--stage))`
+  (`paint-order: stroke fill`, без `text-shadow`), при наведении/фокусе/открытии — капсула на `--nav-bg`
+  с `color: var(--text)` и `stroke: 0`. При кастомном фоне сцены задаётся
   `--jump-halo: color-mix(in srgb, var(--stage) 82%, transparent)`.
 - `pointerdown`/`click` внутри `.page-jump-wrap`/`.page-jump-pop` вызывают `stop_propagation()`;
   закрытие — по клику вне, `Esc` (в т.ч. из поля ввода) и выбору номера в сетке; после закрытия
@@ -111,20 +112,37 @@
   только в режиме разворота) пересобирает `spreads` на лету и остаётся на текущей странице.
 - Лёгкая тонировка интерфейса от фона сцены: класс `has-stage-bg` (в т.ч. из
   `apply_appearance()`) и подложка `.mr-app::before` с `opacity: calc(var(--stage-custom-alpha, 0) * 0.15)`;
-  шапка и закреплённая панель комментариев приоткрываются через `color-mix`, floating/bottom —
-  плотнее (92%), `.settings-pop` остаётся на `--panel-solid`; без SVG-шума и лишнего blur.
-- Симметричные отступы 1:1 сверху и снизу: `.spread-layer` `16px 18px` (на узких экранах
-  `10px 8px`), `.single-viewport`/`.single-canvas` — равные `16px` (на узких `10px`),
-  `.single-img`/`.spread-img` — `max-height: 100%`, `.double-hint` абсолютна и не сдвигает разворот.
-- Опускание панели комментариев под шапку в `.chrome-overlay`: переменная `--chrome-h`
-  (63px; 100px при ширине ≤760px; 98px при ≤560px), плавный `padding-top` у закреплённой панели
-  и `transform` у floating/auto-панели с кривыми 0.28s (показ) и 0.7s (скрытие); учтён
-  `prefers-reduced-motion`.
+  шапка и закреплённая панель комментариев приоткрываются через `color-mix` (86%), floating/bottom —
+  плотнее (92%), у закреплённой карточки комментариев `backdrop-filter` отключён, `.settings-pop`
+  остаётся на `--panel-solid`; без SVG-шума и лишнего blur.
+- Симметричные отступы 1:1 с уменьшенными вертикальными полями: `.spread-layer` `3px 18px`
+  и `.fit-height .single-canvas` `3px 18px` (на узких экранах `.spread-layer` `3px 8px`,
+  `.fit-height .single-canvas` `3px 10px`), `.single-img`/`.spread-img` — `max-height: 100%`,
+  `.double-hint` абсолютна и не сдвигает разворот.
+- Панель комментариев — скруглённая карточка без обрезания `.cp-compose`: `border-radius: 18px`,
+  `border: 1px solid var(--border-strong)`, `box-shadow: var(--shadow-lg)`, `overflow: hidden`.
+  Внешние отступы: `pinned` и `auto` на десктопе (`align-self: stretch`, `box-sizing: border-box`,
+  `height: auto`) — `margin-top/right/bottom: 12px`, под показанной шапкой
+  `margin-top: calc(var(--chrome-h) + 12px)`; `floating` — исходные 14px (`top/right/bottom`),
+  `auto` 720–1099 — 12px. У `pinned`/`auto`-колонки `backdrop-filter: none`, у `floating` и
+  `auto`-карточки сохранён blur; `bottom` не менялся. Переменная `--chrome-h` (63px; 100px при
+  ширине ≤760px; 98px при ≤560px) управляет только `margin-top`/`top` с кривыми 0.28s (показ)
+  и 0.7s (скрытие), внутренний flex-каркас (`cp-scroll`: `flex: 1 1 auto; min-height: 0;
+  overflow-y: auto`, `.cp-compose`: `flex-shrink: 0`) держит поле ввода внутри карточки.
+  Появление — `@keyframes comments-card-in` (`opacity 0→1`, `translateX(12px)→0`, 0.2s ease-out),
+  в `prefers-reduced-motion` переходы и анимация отключены.
+- Защита шапки от наведения на комментарии: `on_chrome_pointer_move` использует
+  `event_path_inside()` через `composed_path()` + `closest()` (учёт Shadow DOM); при
+  `y > 18px` от верха `.mr-app` события внутри `.comments-panel` не показывают `.mr-top`
+  (наведение на «Комментарии», ✕ и вкладки не уводит шапку), а верхняя полоса `y <= 18px`
+  (зазор и край над карточкой) вызывает шапку так же, как над сценой; над видимой `.mr-top`
+  шапка удерживается открытой.
 - Шкала прогресса `progress="bottom|top"`: атрибут → `localStorage` → `bottom`, поле
   `progress` в `StoredSettings`, ветка в `on_attribute_changed`, переключатель «Шкала прогресса»
   в «Оформлении»; трек перенесён из `.mr-top` в `.mr-stage`, `pointer-events: none`,
-  `height: 2px`, `z-index: 24`, заливка `var(--accent)` с `opacity: 0.55`; в `progress-top`
-  в overlay сдвигается на `--chrome-h` вместе с шапкой.
+  `height: 3px`, `z-index: 24`, трек `rgba(128, 128, 128, 0.22)` (при `has-stage-bg` —
+  `color-mix(in srgb, var(--text) 14%, transparent)`), заливка `var(--accent)` с `opacity: 0.9`;
+  в `progress-top` в overlay сдвигается на `--chrome-h` вместе с шапкой.
 - Комментарии API «К странице» (`COMMENTS-CONTRACT.md`): опциональные `page` в `GET`/`POST` и
   модели `Comment`, `supportsPages`, `pageCounts` (`{"1": n}`), `chapterCount`, `400 bad_request`
   на невалидный `page`; первый GET по главе идёт без `page`, при `supportsPages: true` вкладка
