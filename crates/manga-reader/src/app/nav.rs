@@ -36,6 +36,28 @@ impl ReaderApp {
         }
     }
 
+    pub fn container_height(&self) -> i32 {
+        let height = self.host.client_height();
+        let win_h = dom::window()
+            .inner_height()
+            .ok()
+            .and_then(|v| v.as_f64())
+            .unwrap_or(900.0) as i32;
+        if height > 0 {
+            if win_h > 0 {
+                height.min(win_h)
+            } else {
+                height
+            }
+        } else {
+            win_h
+        }
+    }
+
+    pub fn can_use_double(&self) -> bool {
+        (self.container_width() as f64) > 680.0 && (self.container_height() as f64) > 540.0
+    }
+
     pub fn set_mode_user(&mut self, mode: Mode) {
         self.explicit_mode = Some(mode);
         if self.mode == mode {
@@ -46,14 +68,18 @@ impl ReaderApp {
 
     pub fn switch_mode(&mut self, new_mode: Mode, initial: bool) {
         if self.manifest.is_none() {
-            self.mode = new_mode;
+            self.mode = if new_mode == Mode::Double && !self.can_use_double() {
+                Mode::Single
+            } else {
+                new_mode
+            };
             self.refresh_shell_classes();
             self.refresh_controls();
             return;
         }
         let old_mode = self.mode;
         let mut target = new_mode;
-        if target == Mode::Double && self.container_width() < 700 {
+        if target == Mode::Double && !self.can_use_double() {
             target = Mode::Single;
             if !initial {
                 self.show_toast("Узкий экран: открыт одностраничный режим");
@@ -682,6 +708,7 @@ impl ReaderApp {
         if start.id != ev.pointer_id() || self.mode != start.mode || self.end_screen {
             return;
         }
+        let is_touch = ev.pointer_type() == "touch";
         self.finish_stage_gesture(
             start.x,
             start.y,
@@ -689,6 +716,7 @@ impl ReaderApp {
             start.mode,
             ev.client_x() as f64,
             ev.client_y() as f64,
+            is_touch,
         );
     }
 
@@ -709,6 +737,10 @@ impl ReaderApp {
             self.touch_multi = true;
             self.touch_state = None;
             return;
+        }
+        if touches.length() == 1 {
+            // Защита от залипшего touch_multi после пропущенного touchend (случайное касание ладонью).
+            self.touch_multi = false;
         }
         if self.touch_multi || self.end_screen {
             self.touch_state = None;
@@ -774,8 +806,11 @@ impl ReaderApp {
                 ev.prevent_default();
             }
         } else {
-            // Single (Fit::Height, не layout-flow) и Double: фиксируем ось и блокируем
-            // нативный сдвиг страницы/адресной строки в Chrome на планшете.
+            // Single (Fit::Height, не layout-flow) и Double: сразу блокируем нативный
+            // сдвиг страницы/адресной строки в Chrome на планшете с первого touchmove.
+            if touches.length() == 1 && state.y >= CHROME_SWIPE_TOP_SAFE_PX && ev.cancelable() {
+                ev.prevent_default();
+            }
             if state.axis_lock.is_none() {
                 if abs_dx > 8.0 && abs_dx > abs_dy * 1.1 {
                     state.axis_lock = Some(TouchAxisLock::Horizontal);
@@ -785,9 +820,6 @@ impl ReaderApp {
                 {
                     state.axis_lock = Some(TouchAxisLock::Vertical);
                 }
-            }
-            if state.axis_lock.is_some() && ev.cancelable() {
-                ev.prevent_default();
             }
         }
         self.touch_state = Some(state);
@@ -819,6 +851,7 @@ impl ReaderApp {
             state.mode,
             touch.client_x() as f64,
             touch.client_y() as f64,
+            true,
         );
     }
 
@@ -837,19 +870,25 @@ impl ReaderApp {
         _start_mode: Mode,
         end_x: f64,
         end_y: f64,
+        is_touch: bool,
     ) {
         let dx = end_x - start_x;
         let dy = end_y - start_y;
         let dt = js_sys::Date::now() - start_time;
         let is_tap = dx.abs() < 10.0 && dy.abs() < 10.0 && dt < 500.0;
         if self.mode == Mode::Feed {
-            // В ленте горизонтальных свайпов нет: только тап по центру — тумблер шапки.
             if is_tap && !self.close_sheet_on_stage_tap() {
-                let rect = self.dom.feed_scroll.get_bounding_client_rect();
-                if rect.width() > 0.0 {
-                    let rel = (end_x - rect.left()) / rect.width();
-                    if (STAGE_EDGE_ZONE..=1.0 - STAGE_EDGE_ZONE).contains(&rel) {
+                if is_touch {
+                    self.toggle_chrome_from_tap();
+                } else {
+                    let rect = self.dom.feed_scroll.get_bounding_client_rect();
+                    if end_y - rect.top() < 110.0 {
                         self.toggle_chrome_from_tap();
+                    } else if rect.width() > 0.0 {
+                        let rel = (end_x - rect.left()) / rect.width();
+                        if (STAGE_EDGE_ZONE..=1.0 - STAGE_EDGE_ZONE).contains(&rel) {
+                            self.toggle_chrome_from_tap();
+                        }
                     }
                 }
             }
@@ -859,7 +898,7 @@ impl ReaderApp {
         if !horizontal_pan_locked
             && dx.abs() >= SWIPE_MIN_DX
             && dx.abs() > dy.abs() * SWIPE_AXIS_RATIO
-            && dt < 800.0
+            && (dt < 1500.0 || dx.abs() >= 70.0)
         {
             let logical = if self.direction == Direction::Rtl {
                 if dx > 0.0 {
@@ -898,12 +937,18 @@ impl ReaderApp {
             if self.close_sheet_on_stage_tap() {
                 return;
             }
+            if is_touch {
+                self.toggle_chrome_from_tap();
+                return;
+            }
             let rect = if self.mode == Mode::Single {
                 self.dom.single_view.get_bounding_client_rect()
             } else {
                 self.dom.double_view.get_bounding_client_rect()
             };
-            if rect.width() > 0.0 {
+            if end_y - rect.top() < 110.0 {
+                self.toggle_chrome_from_tap();
+            } else if rect.width() > 0.0 {
                 let rel = (end_x - rect.left()) / rect.width();
                 if rel < STAGE_EDGE_ZONE {
                     self.step_visual(-1);
@@ -1427,7 +1472,7 @@ impl ReaderApp {
             .find(|(layout, _)| *layout == CommentsLayout::Pinned)
             .map(|(_, btn)| btn.has_attribute("disabled"))
             .unwrap_or(false);
-        if self.mode == Mode::Double && self.container_width() < 700 {
+        if self.mode == Mode::Double && !self.can_use_double() {
             self.switch_mode(Mode::Single, true);
             self.show_toast("Узкий экран: открыт одностраничный режим");
             return;

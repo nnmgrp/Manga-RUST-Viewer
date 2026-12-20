@@ -94,7 +94,7 @@ a {
   width: 100%;
   height: 100%;
   min-height: inherit;
-  container-type: inline-size;
+  container-type: size;
   container-name: reader;
   background: var(--bg);
   color: var(--text);
@@ -935,6 +935,15 @@ a {
   transition: width 0.25s ease;
 }
 
+.mr-app.dir-rtl:not(.mode-feed) .progress-fill {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: auto;
+  border-radius: 2px 0 0 2px;
+  transform-origin: right center;
+}
+
 .settings-wrap {
   position: relative;
   display: inline-flex;
@@ -1275,8 +1284,25 @@ a {
 }
 
 .mr-app:not(.layout-flow) .single-view {
-  touch-action: pinch-zoom;
   overscroll-behavior: none;
+}
+
+.mr-app:not(.layout-flow) .single-view:has(.single-layer.center .single-viewport.fit-height),
+.mr-app:not(.layout-flow) .single-frame:has(.single-layer.center .single-viewport.fit-height),
+.mr-app:not(.layout-flow) .single-layer:has(.single-viewport.fit-height) {
+  touch-action: none;
+}
+
+.mr-app:not(.layout-flow) .single-view:has(.single-layer.center .single-viewport.fit-width),
+.mr-app:not(.layout-flow) .single-frame:has(.single-layer.center .single-viewport.fit-width),
+.mr-app:not(.layout-flow) .single-layer:has(.single-viewport.fit-width) {
+  touch-action: pan-y;
+}
+
+.mr-app:not(.layout-flow) .single-view:has(.single-layer.center .single-viewport.fit-original),
+.mr-app:not(.layout-flow) .single-frame:has(.single-layer.center .single-viewport.fit-original),
+.mr-app:not(.layout-flow) .single-layer:has(.single-viewport.fit-original) {
+  touch-action: pan-x pan-y;
 }
 
 .mode-feed .feed-view {
@@ -1291,7 +1317,6 @@ a {
   position: absolute;
   inset: 0;
   overflow: hidden;
-  touch-action: pinch-zoom;
   overscroll-behavior: none;
 }
 
@@ -1299,7 +1324,6 @@ a {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  touch-action: pinch-zoom;
   overscroll-behavior: none;
   transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
@@ -1334,16 +1358,16 @@ a {
 
 .single-viewport.fit-height {
   overflow: hidden;
-  touch-action: pinch-zoom;
+  touch-action: none;
   overscroll-behavior: none;
 }
 
 .single-viewport.fit-width {
-  touch-action: pan-y pinch-zoom;
+  touch-action: pan-y;
 }
 
 .single-viewport.fit-original {
-  touch-action: pan-x pan-y pinch-zoom;
+  touch-action: pan-x pan-y;
 }
 
 .single-canvas {
@@ -1634,7 +1658,7 @@ a {
 .double-view {
   align-items: stretch;
   justify-content: center;
-  touch-action: pinch-zoom;
+  touch-action: none;
   overscroll-behavior: none;
 }
 
@@ -1642,7 +1666,7 @@ a {
   position: absolute;
   inset: 0;
   overflow: hidden;
-  touch-action: pinch-zoom;
+  touch-action: none;
   overscroll-behavior: none;
 }
 
@@ -1657,7 +1681,7 @@ a {
   padding-left: 18px;
   padding-right: 18px;
   pointer-events: none;
-  touch-action: pinch-zoom;
+  touch-action: none;
   overscroll-behavior: none;
   transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
@@ -2289,14 +2313,14 @@ a {
   inset: auto;
   overflow: hidden;
   min-height: var(--flow-stage-h, 300px);
-  touch-action: pan-y pinch-zoom;
+  touch-action: pan-y;
   overscroll-behavior: auto;
 }
 
 .mr-app.layout-flow.mode-single .single-layer {
   position: relative;
   inset: auto;
-  touch-action: pan-y pinch-zoom;
+  touch-action: pan-y;
   overscroll-behavior: auto;
 }
 
@@ -2308,14 +2332,14 @@ a {
   position: relative;
   inset: auto;
   height: auto;
-  touch-action: pan-y pinch-zoom;
+  touch-action: pan-y;
   overscroll-behavior: auto;
 }
 
 .mr-app.layout-flow.mode-single .single-viewport.fit-height {
   height: var(--flow-stage-h, 300px);
   overflow: visible;
-  touch-action: pan-y pinch-zoom;
+  touch-action: pan-y;
 }
 
 .mr-app.layout-flow.mode-single .single-viewport.fit-width {
@@ -3401,6 +3425,26 @@ a {
 
   .comment-card {
     padding: 10px;
+  }
+}
+
+@container reader (max-width: 680px) {
+  .mode-seg .mode-btn[data-mode="double"] {
+    display: none;
+  }
+
+  .mode-seg .seg-btn {
+    padding: 7px 14px;
+  }
+}
+
+@container reader (max-height: 540px) {
+  .mode-seg .mode-btn[data-mode="double"] {
+    display: none;
+  }
+
+  .mode-seg .seg-btn {
+    padding: 7px 14px;
   }
 }
 
