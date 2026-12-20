@@ -483,6 +483,9 @@ impl ReaderApp {
                     if app.single_img_token != token {
                         return;
                     }
+                    if app.mode != Mode::Single {
+                        return;
+                    }
                     app.on_single_image_loaded();
                 };
             });
@@ -519,6 +522,7 @@ impl ReaderApp {
         self.spread_animating = false;
         self.spread_timer = None;
         self.spread_busy = false;
+        self.spread_listeners.clear();
     }
 
     pub fn reset_spread_layers(&mut self) {

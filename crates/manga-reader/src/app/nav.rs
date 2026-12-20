@@ -1201,7 +1201,6 @@ impl ReaderApp {
                     .unwrap_or(old_page);
                 self.render_spread();
             }
-            self.hide_chrome_for_content();
         }
         self.refresh_controls();
     }
