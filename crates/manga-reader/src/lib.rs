@@ -41,6 +41,7 @@ impl CustomElement for ReaderElement {
             "comments-csrf",
             "comments-csrf-header",
             "chrome",
+            "progress",
         ]
     }
 

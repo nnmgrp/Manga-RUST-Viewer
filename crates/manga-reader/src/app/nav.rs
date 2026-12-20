@@ -717,6 +717,16 @@ impl ReaderApp {
         }
     }
 
+    pub fn set_progress_pos_user(&mut self, pos: ProgressPos) {
+        if self.progress_pos == pos {
+            return;
+        }
+        self.progress_pos = pos;
+        self.persist();
+        self.refresh_shell_classes();
+        self.refresh_controls();
+    }
+
     pub fn on_chrome_pointer_move(&mut self, ev: &PointerEvent) {
         if !self.is_chrome_overlay() || ev.pointer_type() == "touch" {
             return;

@@ -320,6 +320,36 @@ impl ChromeMode {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ProgressPos {
+    Bottom,
+    Top,
+}
+
+impl ProgressPos {
+    fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "bottom" => Some(Self::Bottom),
+            "top" => Some(Self::Top),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn stored(self) -> &'static str {
+        match self {
+            Self::Bottom => "bottom",
+            Self::Top => "top",
+        }
+    }
+
+    fn css(self) -> &'static str {
+        match self {
+            Self::Bottom => "progress-bottom",
+            Self::Top => "progress-top",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CommentsLayout {
     Auto,
     Pinned,
@@ -484,6 +514,7 @@ pub struct DomRefs {
     pub feed_width_opts: Vec<(FeedWidth, HtmlElement)>,
     pub cover_alone_section: HtmlElement,
     pub cover_alone_opts: Vec<(bool, HtmlElement)>,
+    pub progress_opts: Vec<(ProgressPos, HtmlElement)>,
     pub theme_opts: Vec<(Theme, HtmlElement)>,
     pub chrome_opts: Vec<(ChromeMode, HtmlElement)>,
     pub layout_opts: Vec<(CommentsLayout, HtmlElement)>,
@@ -639,6 +670,7 @@ pub struct ReaderApp {
     pub settings_open: bool,
     pub end_screen: bool,
     pub chrome_mode: ChromeMode,
+    pub progress_pos: ProgressPos,
     pub chrome_pointer_in_zone: bool,
     pub chrome_hidden: bool,
     pub chrome_token: u32,
@@ -724,6 +756,11 @@ impl ReaderApp {
             .and_then(ChromeMode::parse)
             .or_else(|| stored.chrome.as_deref().and_then(ChromeMode::parse))
             .unwrap_or(ChromeMode::Auto);
+        let progress_pos = get("progress")
+            .as_deref()
+            .and_then(ProgressPos::parse)
+            .or_else(|| stored.progress.as_deref().and_then(ProgressPos::parse))
+            .unwrap_or(ProgressPos::Bottom);
         let stage_bg = stored.stage_bg.as_deref().and_then(normalize_stage_bg);
         let stage_bg_alpha = stored.stage_bg_alpha.unwrap_or(100).min(100);
         let page_brightness = stored.page_brightness.unwrap_or(100).clamp(60, 100);
@@ -873,6 +910,7 @@ impl ReaderApp {
             settings_open: false,
             end_screen: false,
             chrome_mode,
+            progress_pos,
             chrome_pointer_in_zone: false,
             chrome_hidden: false,
             chrome_token: 0,
@@ -931,6 +969,7 @@ impl ReaderApp {
             comments_open: Some(self.comments_open),
             comments_tab: Some(self.comments_tab.stored().to_string()),
             chrome: Some(self.chrome_mode.stored().to_string()),
+            progress: Some(self.progress_pos.stored().to_string()),
             stage_bg: self.stage_bg.clone(),
             stage_bg_alpha: Some(self.stage_bg_alpha),
             page_brightness: Some(self.page_brightness),
@@ -1011,6 +1050,11 @@ impl ReaderApp {
             "chrome" => {
                 if let Some(mode) = ChromeMode::parse(&value) {
                     self.set_chrome_mode_user(mode);
+                }
+            }
+            "progress" => {
+                if let Some(pos) = ProgressPos::parse(&value) {
+                    self.set_progress_pos_user(pos);
                 }
             }
             "comments" => {
@@ -1624,13 +1668,19 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
                   <span class="sp-range-val sp-brightness-val">100%</span>
                 </div>
               </div>
+              <div class="sp-section">
+                <div class="sp-label">Шкала прогресса</div>
+                <div class="seg sp-seg progress-options">
+                  <button type="button" class="seg-btn" data-progress-opt="bottom">Снизу</button>
+                  <button type="button" class="seg-btn" data-progress-opt="top">Сверху</button>
+                </div>
+              </div>
               <button type="button" class="btn ghost sp-reset-appearance">Сбросить оформление</button>
             </div>
           </div>
         </div>
       </div>
     </div>
-    <div class="progress-track"><div class="progress-fill"></div></div>
   </header>
   <div class="chapters-scrim" aria-hidden="true"></div>
   <section class="chapters-sheet" role="dialog" aria-label="Список глав" aria-hidden="true">
@@ -1684,6 +1734,7 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
           <div class="page-jump-grid"></div>
         </div>
       </div>
+      <div class="progress-track"><div class="progress-fill"></div></div>
       <div class="chapter-end" hidden></div>
       <div class="state-overlay loading-overlay">
         <div class="spinner"></div>
@@ -1813,6 +1864,16 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
     let cover_alone_opts = vec![
         (true, qs::<HtmlElement>(root, "[data-cover-alone=\"yes\"]")),
         (false, qs::<HtmlElement>(root, "[data-cover-alone=\"no\"]")),
+    ];
+    let progress_opts = vec![
+        (
+            ProgressPos::Bottom,
+            qs::<HtmlElement>(root, "[data-progress-opt=\"bottom\"]"),
+        ),
+        (
+            ProgressPos::Top,
+            qs::<HtmlElement>(root, "[data-progress-opt=\"top\"]"),
+        ),
     ];
     let theme_opts = vec![
         (
@@ -1964,6 +2025,7 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
         feed_width_opts,
         cover_alone_section,
         cover_alone_opts,
+        progress_opts,
         theme_opts,
         chrome_opts,
         layout_opts,
@@ -2013,13 +2075,23 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
 
 fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
     let mut listeners = ListenerSet::default();
-    let (mode_btns, fit_btns, theme_opts, chrome_opts, layout_opts, dir_opts, cp_tabs) = {
+    let (
+        mode_btns,
+        fit_btns,
+        theme_opts,
+        chrome_opts,
+        progress_opts,
+        layout_opts,
+        dir_opts,
+        cp_tabs,
+    ) = {
         let app = rc.borrow();
         (
             app.dom.mode_btns.clone(),
             app.dom.fit_btns.clone(),
             app.dom.theme_opts.clone(),
             app.dom.chrome_opts.clone(),
+            app.dom.progress_opts.clone(),
             app.dom.layout_opts.clone(),
             app.dom.dir_opts.clone(),
             app.dom.cp_tabs.clone(),
@@ -2048,6 +2120,12 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
         let rc = rc.clone();
         listeners.push(&btn, "click", move |_ev: web_sys::MouseEvent| {
             rc.borrow_mut().set_chrome_mode_user(chrome_mode);
+        });
+    }
+    for (pos, btn) in progress_opts {
+        let rc = rc.clone();
+        listeners.push(&btn, "click", move |_ev: web_sys::MouseEvent| {
+            rc.borrow_mut().set_progress_pos_user(pos);
         });
     }
     for (layout, btn) in layout_opts {

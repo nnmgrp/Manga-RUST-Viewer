@@ -109,6 +109,22 @@
   компенсирован с учётом направления (в RTL — с левой стороны).
 - Переключатель «Обложка отдельно» на главном экране настроек (под «Шириной ленты»,
   только в режиме разворота) пересобирает `spreads` на лету и остаётся на текущей странице.
+- Лёгкая тонировка интерфейса от фона сцены: класс `has-stage-bg` (в т.ч. из
+  `apply_appearance()`) и подложка `.mr-app::before` с `opacity: calc(var(--stage-custom-alpha, 0) * 0.15)`;
+  шапка и закреплённая панель комментариев приоткрываются через `color-mix`, floating/bottom —
+  плотнее (92%), `.settings-pop` остаётся на `--panel-solid`; без SVG-шума и лишнего blur.
+- Симметричные отступы 1:1 сверху и снизу: `.spread-layer` `16px 18px` (на узких экранах
+  `10px 8px`), `.single-viewport`/`.single-canvas` — равные `16px` (на узких `10px`),
+  `.single-img`/`.spread-img` — `max-height: 100%`, `.double-hint` абсолютна и не сдвигает разворот.
+- Опускание панели комментариев под шапку в `.chrome-overlay`: переменная `--chrome-h`
+  (63px; 100px при ширине ≤760px; 98px при ≤560px), плавный `padding-top` у закреплённой панели
+  и `transform` у floating/auto-панели с кривыми 0.28s (показ) и 0.7s (скрытие); учтён
+  `prefers-reduced-motion`.
+- Шкала прогресса `progress="bottom|top"`: атрибут → `localStorage` → `bottom`, поле
+  `progress` в `StoredSettings`, ветка в `on_attribute_changed`, переключатель «Шкала прогресса»
+  в «Оформлении»; трек перенесён из `.mr-top` в `.mr-stage`, `pointer-events: none`,
+  `height: 2px`, `z-index: 24`, заливка `var(--accent)` с `opacity: 0.55`; в `progress-top`
+  в overlay сдвигается на `--chrome-h` вместе с шапкой.
 - Анти-заикание разворота: поля `spread_anim_token`, `spread_animating`, `last_spread_nav_ms`
   (`performance.now()`); `spread_index` и `current_page` обновляются синхронно до анимации;
   токен инкрементируется при перелистывании, смене главы, пересборке `spreads` и в
@@ -118,8 +134,8 @@
   не чаще 220 мс и без `prefers-reduced-motion`; иначе слайд отменяется, `transition` убирается
   и новый разворот рисуется мгновенно. В `render_single` устаревшие `decode()`/`onload`
   отсекаются по токену.
-- README: пример `--mrv-stage` / `--mrv-dark-stage` и упоминание переключателя
-  «Обложка отдельно» в режиме разворота.
+- README: пример `--mrv-stage` / `--mrv-dark-stage`, атрибут `progress`, переключатели
+  «Обложка отдельно» в режиме разворота и «Шкала прогресса», тонировка интерфейса от фона сцены.
 
 ---
 

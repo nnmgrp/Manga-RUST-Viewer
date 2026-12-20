@@ -87,6 +87,7 @@ a {
   --comment-card: var(--mrv-comment-card, #f8f8fb);
   --nav-side: 14px;
   --nav-right-shift: 0px;
+  --chrome-h: 63px;
 
   display: flex;
   flex-direction: column;
@@ -252,6 +253,17 @@ a {
   background: var(--bg);
   color: var(--text);
   transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.mr-app::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: var(--stage-custom, none);
+  opacity: calc(var(--stage-custom-alpha, 0) * 0.15);
+  transition: opacity 0.25s ease;
 }
 
 .mr-top {
@@ -877,16 +889,38 @@ a {
 }
 
 .progress-track {
+  position: absolute;
+  left: 0;
+  right: 0;
   height: 2px;
   overflow: hidden;
   background: transparent;
+  pointer-events: none;
+  z-index: 24;
+  transition: transform 0.7s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.progress-bottom .progress-track {
+  bottom: 0;
+  transform: translate3d(0, 0, 0);
+}
+
+.progress-top .progress-track {
+  top: 0;
+  transform: translate3d(0, 0, 0);
+}
+
+.chrome-overlay:not(.chrome-hidden).progress-top .progress-track {
+  transform: translate3d(0, var(--chrome-h), 0);
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .progress-fill {
   width: 0;
   height: 100%;
   border-radius: 0 2px 2px 0;
-  background: linear-gradient(90deg, var(--accent), var(--accent-strong));
+  background: var(--accent);
+  opacity: 0.55;
   transition: width 0.25s ease;
 }
 
@@ -1180,6 +1214,7 @@ a {
 
 .mr-main {
   position: relative;
+  z-index: 1;
   display: grid;
   flex: 1 1 auto;
   grid-template-columns: minmax(0, 1fr);
@@ -1263,6 +1298,8 @@ a {
 .fit-height .single-img {
   width: 100%;
   height: 100%;
+  max-width: 100%;
+  max-height: 100%;
   object-fit: contain;
 }
 
@@ -1531,7 +1568,7 @@ a {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 10px 18px 14px;
+  padding: 16px 18px;
   pointer-events: none;
   transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
@@ -1668,6 +1705,10 @@ a {
     opacity 0.24s ease-out,
     transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
     background-color 0.2s ease;
+}
+
+.mr-app.has-stage-bg.chrome-overlay .mr-top {
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
 }
 
 .chrome-overlay.chrome-hidden .mr-top {
@@ -2014,6 +2055,7 @@ a {
 }
 
 .comments-panel {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -2021,6 +2063,17 @@ a {
   overflow: hidden;
   border-left: 1px solid var(--border);
   background: var(--panel);
+  padding-top: 0;
+  transition: padding-top 0.7s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.mr-app.has-stage-bg .comments-panel {
+  background: color-mix(in srgb, var(--panel) 86%, transparent);
+}
+
+.mr-app.has-stage-bg.comments-open.layout-floating:not(.mode-double) .comments-panel,
+.mr-app.has-stage-bg.comments-open.layout-bottom:not(.mode-double) .comments-panel {
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
 }
 
 .mr-app:not(.comments-open) .comments-panel,
@@ -2037,6 +2090,12 @@ a {
   grid-row: 1;
 }
 
+.mr-app.chrome-overlay:not(.chrome-hidden).comments-open.layout-pinned:not(.mode-double)
+  .comments-panel {
+  padding-top: var(--chrome-h);
+  transition: padding-top 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 .mr-app.comments-open.layout-floating:not(.mode-double) .comments-panel {
   position: absolute;
   top: 14px;
@@ -2050,6 +2109,13 @@ a {
   box-shadow: var(--shadow-lg);
   -webkit-backdrop-filter: blur(20px) saturate(140%);
   backdrop-filter: blur(20px) saturate(140%);
+  transition: transform 0.7s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.mr-app.chrome-overlay:not(.chrome-hidden).comments-open.layout-floating:not(.mode-double)
+  .comments-panel {
+  transform: translate3d(0, var(--chrome-h), 0);
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .mr-app.comments-open.layout-bottom:not(.mode-double) .mr-main {
@@ -2200,6 +2266,12 @@ a {
     grid-column: 2;
     grid-row: 1;
   }
+
+  .mr-app.chrome-overlay:not(.chrome-hidden).comments-open.layout-auto:not(.mode-double)
+    .comments-panel {
+    padding-top: var(--chrome-h);
+    transition: padding-top 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  }
 }
 
 @container reader (min-width: 720px) and (max-width: 1099.98px) {
@@ -2216,6 +2288,17 @@ a {
     box-shadow: var(--shadow-lg);
     -webkit-backdrop-filter: blur(20px) saturate(140%);
     backdrop-filter: blur(20px) saturate(140%);
+    transition: transform 0.7s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .mr-app.has-stage-bg.comments-open.layout-auto:not(.mode-double) .comments-panel {
+    background: color-mix(in srgb, var(--panel) 92%, transparent);
+  }
+
+  .mr-app.chrome-overlay:not(.chrome-hidden).comments-open.layout-auto:not(.mode-double)
+    .comments-panel {
+    transform: translate3d(0, var(--chrome-h), 0);
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
   }
 }
 
@@ -2843,6 +2926,10 @@ a {
 }
 
 @container reader (max-width: 760px) {
+  .mr-app {
+    --chrome-h: 100px;
+  }
+
   .mr-toolbar {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
@@ -2955,12 +3042,16 @@ a {
     --nav-side: 8px;
   }
 
+  .mr-app {
+    --chrome-h: 98px;
+  }
+
   .fit-height .single-canvas {
     padding: 10px;
   }
 
   .spread-layer {
-    padding: 6px 8px 10px;
+    padding: 10px 8px;
   }
 
   .spread {
@@ -3001,6 +3092,14 @@ a {
 @media (prefers-reduced-motion: reduce) {
   .spread-layer.animated {
     transition: none;
+  }
+
+  .chrome-overlay .mr-top,
+  .chrome-overlay.chrome-hidden .mr-top,
+  .comments-panel,
+  .progress-track,
+  .mr-app::before {
+    transition: none !important;
   }
 
   .chapters-sheet,

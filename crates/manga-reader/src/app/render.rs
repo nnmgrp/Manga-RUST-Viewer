@@ -31,11 +31,16 @@ impl ReaderApp {
         } else {
             cls.push_str(self.comments_layout.css());
         }
+        if self.stage_bg.is_some() && self.stage_bg_alpha > 0 {
+            cls.push_str(" has-stage-bg");
+        }
         cls.push_str(if self.direction == Direction::Rtl {
             " dir-rtl"
         } else {
             " dir-ltr"
         });
+        cls.push(' ');
+        cls.push_str(self.progress_pos.css());
         if self.is_chrome_overlay() {
             cls.push_str(" chrome-overlay");
             if self.chrome_hidden && !self.chrome_pinned_open() {
@@ -97,6 +102,11 @@ impl ReaderApp {
             let _ = style.remove_property("--page-filter");
         }
         let _ = style.set_property("--feed-max-w", self.feed_width.css());
+        set_class(
+            &self.dom.app,
+            "has-stage-bg",
+            self.stage_bg.is_some() && self.stage_bg_alpha > 0,
+        );
     }
 
     pub fn refresh_appearance_controls(&mut self) {
@@ -113,6 +123,9 @@ impl ReaderApp {
         }
         for (alone, btn) in &self.dom.cover_alone_opts {
             set_pressed(btn, *alone == self.cover_alone);
+        }
+        for (pos, btn) in &self.dom.progress_opts {
+            set_pressed(btn, *pos == self.progress_pos);
         }
         for el in qsa(&self.dom.stage_presets, ".sp-preset") {
             let id = el.get_attribute("data-preset").unwrap_or_default();

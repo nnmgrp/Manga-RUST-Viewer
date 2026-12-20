@@ -22,6 +22,8 @@ pub struct StoredSettings {
     #[serde(default)]
     pub chrome: Option<String>,
     #[serde(default)]
+    pub progress: Option<String>,
+    #[serde(default)]
     pub stage_bg: Option<String>,
     #[serde(default)]
     pub stage_bg_alpha: Option<u8>,
