@@ -63,6 +63,7 @@ pub struct ListenerGuard {
     target: EventTarget,
     event: String,
     function: JsValue,
+    capture: bool,
     _closure: Box<dyn Any>,
 }
 
@@ -79,6 +80,7 @@ impl ListenerGuard {
             target: target.clone(),
             event: event.to_string(),
             function,
+            capture: false,
             _closure: Box::new(closure),
         }
     }
@@ -101,6 +103,30 @@ impl ListenerGuard {
             target: target.clone(),
             event: event.to_string(),
             function,
+            capture: false,
+            _closure: Box::new(closure),
+        }
+    }
+
+    fn new_capture<T: JsCast + FromWasmAbi + 'static>(
+        target: &EventTarget,
+        event: &str,
+        f: impl FnMut(T) + 'static,
+    ) -> Self {
+        let closure = Closure::<dyn FnMut(T)>::new(f);
+        let function: JsValue = closure.as_ref().clone();
+        let opts = web_sys::AddEventListenerOptions::new();
+        opts.set_capture(true);
+        let _ = target.add_event_listener_with_callback_and_add_event_listener_options(
+            event,
+            function.unchecked_ref(),
+            &opts,
+        );
+        Self {
+            target: target.clone(),
+            event: event.to_string(),
+            function,
+            capture: true,
             _closure: Box::new(closure),
         }
     }
@@ -108,9 +134,17 @@ impl ListenerGuard {
 
 impl Drop for ListenerGuard {
     fn drop(&mut self) {
-        let _ = self
-            .target
-            .remove_event_listener_with_callback(&self.event, self.function.unchecked_ref());
+        if self.capture {
+            let _ = self.target.remove_event_listener_with_callback_and_bool(
+                &self.event,
+                self.function.unchecked_ref(),
+                true,
+            );
+        } else {
+            let _ = self
+                .target
+                .remove_event_listener_with_callback(&self.event, self.function.unchecked_ref());
+        }
     }
 }
 
@@ -137,6 +171,15 @@ impl ListenerSet {
     ) {
         self.0
             .push(ListenerGuard::new_non_passive(target, event, f));
+    }
+
+    pub fn push_capture<T: JsCast + FromWasmAbi + 'static>(
+        &mut self,
+        target: &EventTarget,
+        event: &str,
+        f: impl FnMut(T) + 'static,
+    ) {
+        self.0.push(ListenerGuard::new_capture(target, event, f));
     }
 
     pub fn clear(&mut self) {

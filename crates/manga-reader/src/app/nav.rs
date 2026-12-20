@@ -92,6 +92,143 @@ impl ReaderApp {
         width >= 820.0 && width > height
     }
 
+    pub fn is_phone_touch(&self) -> bool {
+        self.is_touch_ui() && !self.can_use_double()
+    }
+
+    pub fn is_tablet_landscape(&self) -> bool {
+        if !self.is_touch_ui() || !self.can_use_double() {
+            return false;
+        }
+        let (width, height) = self.container_size();
+        width >= 820.0 && width > height
+    }
+
+    pub fn should_block_ghost_chrome_click(&self) -> bool {
+        if self.chrome_hidden {
+            return true;
+        }
+        self.chrome_revealed_at_ms > 0.0 && js_sys::Date::now() - self.chrome_revealed_at_ms < 420.0
+    }
+
+    fn fullscreen_supported(&self) -> bool {
+        document().fullscreen_enabled()
+    }
+
+    fn is_fullscreen(&self) -> bool {
+        document().fullscreen_element().is_some()
+    }
+
+    pub fn refresh_fullscreen_ui(&self) {
+        let show = self.is_tablet_landscape() && self.fullscreen_supported();
+        set_hidden(&self.dom.fullscreen_btn, !show);
+        if !show {
+            return;
+        }
+        let active = self.is_fullscreen();
+        let label = if active {
+            "Выйти из полного экрана"
+        } else {
+            "На весь экран"
+        };
+        let _ = self
+            .dom
+            .fullscreen_btn
+            .set_attribute("aria-pressed", if active { "true" } else { "false" });
+        let _ = self.dom.fullscreen_btn.set_attribute("title", label);
+        let _ = self.dom.fullscreen_btn.set_attribute("aria-label", label);
+        self.dom.fullscreen_btn.set_inner_html(if active {
+            icons::icon("minimize")
+        } else {
+            icons::icon("maximize")
+        });
+    }
+
+    pub fn toggle_fullscreen(&mut self) {
+        if !self.fullscreen_supported() {
+            return;
+        }
+        if self.is_fullscreen() {
+            document().exit_fullscreen();
+        } else {
+            let _ = self.host.request_fullscreen();
+        }
+        self.refresh_fullscreen_ui();
+    }
+
+    fn active_single_img(&self) -> Option<&web_sys::HtmlImageElement> {
+        let idx = self
+            .single_active
+            .min(self.dom.single_imgs.len().saturating_sub(1));
+        self.dom.single_imgs.get(idx)
+    }
+
+    fn max_zoom_scale(&self) -> f64 {
+        let Some(img) = self.active_single_img() else {
+            return 1.0;
+        };
+        let nat_w = img.natural_width() as f64;
+        let base_w = img.client_width() as f64;
+        if nat_w <= 0.0 || base_w <= 0.0 {
+            return 1.0;
+        }
+        (nat_w / base_w).clamp(1.0, 4.0)
+    }
+
+    fn clamp_zoom_translation(&mut self) {
+        if self.zoom_scale <= 1.01 {
+            self.zoom_scale = 1.0;
+            self.zoom_tx = 0.0;
+            self.zoom_ty = 0.0;
+            return;
+        }
+        let Some(img) = self.active_single_img() else {
+            self.zoom_tx = 0.0;
+            self.zoom_ty = 0.0;
+            return;
+        };
+        let vp_rect = self.active_single_viewport().get_bounding_client_rect();
+        let img_w = img.client_width() as f64;
+        let img_h = img.client_height() as f64;
+        let max_tx = ((img_w * self.zoom_scale - vp_rect.width()) * 0.5).max(0.0);
+        let max_ty = ((img_h * self.zoom_scale - vp_rect.height()) * 0.5).max(0.0);
+        self.zoom_tx = self.zoom_tx.clamp(-max_tx, max_tx);
+        self.zoom_ty = self.zoom_ty.clamp(-max_ty, max_ty);
+    }
+
+    fn apply_zoom_transform(&self) {
+        let zoomed = self.zoom_scale > 1.01;
+        set_class(&self.dom.app, "is-zoomed", zoomed);
+        for (idx, img) in self.dom.single_imgs.iter().enumerate() {
+            let style = img.style();
+            if zoomed && idx == self.single_active {
+                let _ = style.set_property("transform-origin", "center center");
+                let _ = style.set_property(
+                    "transform",
+                    &format!(
+                        "translate3d({:.1}px, {:.1}px, 0) scale({:.4})",
+                        self.zoom_tx, self.zoom_ty, self.zoom_scale
+                    ),
+                );
+            } else {
+                let _ = style.remove_property("transform");
+                let _ = style.remove_property("transform-origin");
+            }
+        }
+    }
+
+    pub fn reset_zoom(&mut self) {
+        self.pinch_start_dist = 0.0;
+        self.pan_active = false;
+        if self.zoom_scale == 1.0 && self.zoom_tx == 0.0 && self.zoom_ty == 0.0 {
+            return;
+        }
+        self.zoom_scale = 1.0;
+        self.zoom_tx = 0.0;
+        self.zoom_ty = 0.0;
+        self.apply_zoom_transform();
+    }
+
     fn set_input_is_touch(&mut self, is_touch: bool) {
         if self.last_pointer_touch == is_touch {
             return;
@@ -200,12 +337,13 @@ impl ReaderApp {
             self.end_screen = false;
         }
         self.mode = target;
+        self.reset_zoom();
         self.refresh_shell_classes();
         match target {
             Mode::Single => {
                 self.dom.main.set_scroll_top(0);
                 self.active_single_viewport()
-                    .set_class_name(&format!("single-viewport {}", self.fit.css()));
+                    .set_class_name(&format!("single-viewport {}", self.effective_fit().css()));
                 if old_mode == Mode::Double {
                     self.current_page = self.double_exit_page();
                 }
@@ -467,7 +605,7 @@ impl ReaderApp {
         self.refresh_shell_classes();
         self.render_end_pages();
         self.active_single_viewport()
-            .set_class_name(&format!("single-viewport {}", self.fit.css()));
+            .set_class_name(&format!("single-viewport {}", self.effective_fit().css()));
         self.render_single();
         self.sync_comments_to_current_page(false);
         self.refresh_controls();
@@ -496,7 +634,7 @@ impl ReaderApp {
                 self.dom.main.set_scroll_top(0);
                 self.current_page = 0;
                 self.active_single_viewport()
-                    .set_class_name(&format!("single-viewport {}", self.fit.css()));
+                    .set_class_name(&format!("single-viewport {}", self.effective_fit().css()));
                 self.refresh_shell_classes();
                 self.render_single();
                 if self.comments_tab == CommentsTab::Page {
@@ -544,7 +682,7 @@ impl ReaderApp {
         self.refresh_shell_classes();
         self.render_end_pages();
         self.active_single_viewport()
-            .set_class_name(&format!("single-viewport {}", self.fit.css()));
+            .set_class_name(&format!("single-viewport {}", self.effective_fit().css()));
         self.render_single();
         if self.comments_open {
             self.sync_comments_to_current_page(true);
@@ -824,15 +962,37 @@ impl ReaderApp {
             return;
         }
         let touches = ev.touches();
-        if touches.length() > 1 {
-            // Второй палец (пинч-зум): не мешаем браузеру, отменяем свайп до полного отпускания.
+        if touches.length() >= 2 {
+            // Второй палец: отменяем обычный свайп; на телефонах запускаем пинч-зум до 1:1.
             self.touch_multi = true;
             self.touch_state = None;
+            self.pan_active = false;
+            if self.is_phone_touch()
+                && self.mode == Mode::Single
+                && !self.is_flow_layout()
+                && !self.end_screen
+                && !target_inside(ev.target().as_ref(), STAGE_GESTURE_IGNORE)
+            {
+                if let (Some(t0), Some(t1)) = (touches.get(0), touches.get(1)) {
+                    let x0 = t0.client_x() as f64;
+                    let y0 = t0.client_y() as f64;
+                    let x1 = t1.client_x() as f64;
+                    let y1 = t1.client_y() as f64;
+                    let dist = ((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt();
+                    self.pinch_start_dist = dist;
+                    self.pinch_start_scale = self.zoom_scale;
+                    self.pinch_start_tx = self.zoom_tx;
+                    self.pinch_start_ty = self.zoom_ty;
+                    self.pinch_start_mid_x = (x0 + x1) * 0.5;
+                    self.pinch_start_mid_y = (y0 + y1) * 0.5;
+                }
+            }
             return;
         }
         if touches.length() == 1 {
             // Защита от залипшего touch_multi после пропущенного touchend (случайное касание ладонью).
             self.touch_multi = false;
+            self.pinch_start_dist = 0.0;
         }
         if self.touch_multi || self.end_screen {
             self.touch_state = None;
@@ -845,10 +1005,21 @@ impl ReaderApp {
         let Some(touch) = touches.get(0) else {
             return;
         };
+        let tx = touch.client_x() as f64;
+        let ty = touch.client_y() as f64;
+        if self.is_phone_touch()
+            && self.mode == Mode::Single
+            && !self.is_flow_layout()
+            && self.zoom_scale > 1.01
+        {
+            self.pan_active = false;
+            self.pan_last_x = tx;
+            self.pan_last_y = ty;
+        }
         self.touch_state = Some(TouchState {
             id: touch.identifier(),
-            x: touch.client_x() as f64,
-            y: touch.client_y() as f64,
+            x: tx,
+            y: ty,
             time: now,
             mode: self.mode,
             axis_lock: None,
@@ -858,9 +1029,61 @@ impl ReaderApp {
 
     pub fn on_stage_touch_move(&mut self, ev: &web_sys::TouchEvent) {
         let touches = ev.touches();
-        if touches.length() > 1 {
+        if touches.length() >= 2 {
             self.touch_multi = true;
             self.touch_state = None;
+            self.pan_active = false;
+            if self.is_phone_touch()
+                && self.mode == Mode::Single
+                && !self.is_flow_layout()
+                && !self.end_screen
+            {
+                if ev.cancelable() {
+                    ev.prevent_default();
+                }
+                if let (Some(t0), Some(t1)) = (touches.get(0), touches.get(1)) {
+                    let x0 = t0.client_x() as f64;
+                    let y0 = t0.client_y() as f64;
+                    let x1 = t1.client_x() as f64;
+                    let y1 = t1.client_y() as f64;
+                    let dist = ((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt();
+                    let mid_x = (x0 + x1) * 0.5;
+                    let mid_y = (y0 + y1) * 0.5;
+                    if self.pinch_start_dist <= 1.0 {
+                        self.pinch_start_dist = dist;
+                        self.pinch_start_scale = self.zoom_scale;
+                        self.pinch_start_tx = self.zoom_tx;
+                        self.pinch_start_ty = self.zoom_ty;
+                        self.pinch_start_mid_x = mid_x;
+                        self.pinch_start_mid_y = mid_y;
+                        return;
+                    }
+                    let max_scale = self.max_zoom_scale();
+                    let next_scale = (self.pinch_start_scale * (dist / self.pinch_start_dist))
+                        .clamp(1.0, max_scale);
+                    if next_scale <= 1.01 {
+                        self.zoom_scale = 1.0;
+                        self.zoom_tx = 0.0;
+                        self.zoom_ty = 0.0;
+                    } else {
+                        let vp_rect = self.active_single_viewport().get_bounding_client_rect();
+                        let cx = vp_rect.left() + vp_rect.width() * 0.5;
+                        let cy = vp_rect.top() + vp_rect.height() * 0.5;
+                        let factor = next_scale / self.pinch_start_scale.max(0.01);
+                        let rel_x = self.pinch_start_mid_x - cx;
+                        let rel_y = self.pinch_start_mid_y - cy;
+                        let pan_dx = mid_x - self.pinch_start_mid_x;
+                        let pan_dy = mid_y - self.pinch_start_mid_y;
+                        self.zoom_scale = next_scale;
+                        self.zoom_tx =
+                            self.pinch_start_tx * factor + rel_x * (1.0 - factor) + pan_dx;
+                        self.zoom_ty =
+                            self.pinch_start_ty * factor + rel_y * (1.0 - factor) + pan_dy;
+                        self.clamp_zoom_translation();
+                    }
+                    self.apply_zoom_transform();
+                }
+            }
             return;
         }
         if self.touch_multi {
@@ -872,20 +1095,46 @@ impl ReaderApp {
         if self.mode != state.mode || self.end_screen {
             return;
         }
-        if self.mode == Mode::Single && self.fit == Fit::Original {
+        let eff_fit = self.effective_fit();
+        if self.mode == Mode::Single && eff_fit == Fit::Original {
             // В 1:1 панорамирование полностью отдаём браузеру.
             return;
         }
         let Some(touch) = find_touch(&touches, state.id) else {
             return;
         };
-        let dx = touch.client_x() as f64 - state.x;
-        let dy = touch.client_y() as f64 - state.y;
+        let cx = touch.client_x() as f64;
+        let cy = touch.client_y() as f64;
+        if self.is_phone_touch()
+            && self.mode == Mode::Single
+            && !self.is_flow_layout()
+            && self.zoom_scale > 1.01
+        {
+            if ev.cancelable() {
+                ev.prevent_default();
+            }
+            let total_dx = (cx - state.x).abs();
+            let total_dy = (cy - state.y).abs();
+            if total_dx > 6.0 || total_dy > 6.0 {
+                self.pan_active = true;
+            }
+            if self.pan_active {
+                self.zoom_tx += cx - self.pan_last_x;
+                self.zoom_ty += cy - self.pan_last_y;
+                self.clamp_zoom_translation();
+                self.apply_zoom_transform();
+            }
+            self.pan_last_x = cx;
+            self.pan_last_y = cy;
+            return;
+        }
+        let dx = cx - state.x;
+        let dy = cy - state.y;
         let abs_dx = dx.abs();
         let abs_dy = dy.abs();
 
         let allow_vertical_scroll =
-            (self.mode == Mode::Single && self.fit == Fit::Width) || self.is_flow_layout();
+            (self.mode == Mode::Single && eff_fit == Fit::Width) || self.is_flow_layout();
         if allow_vertical_scroll {
             if state.axis_lock.is_none() {
                 if abs_dx > 10.0 && abs_dx > abs_dy * 1.25 {
@@ -918,11 +1167,17 @@ impl ReaderApp {
     }
 
     pub fn on_stage_touch_end(&mut self, ev: &web_sys::TouchEvent) {
-        self.last_touch_start_ms = js_sys::Date::now();
+        let now = js_sys::Date::now();
+        self.last_touch_start_ms = now;
         if self.touch_multi {
+            if self.pinch_start_dist > 0.0 {
+                self.pinch_cooldown_until_ms = now + 180.0;
+                self.pinch_start_dist = 0.0;
+            }
             if ev.touches().length() == 0 {
                 self.touch_multi = false;
                 self.touch_state = None;
+                self.pan_active = false;
             }
             return;
         }
@@ -933,22 +1188,50 @@ impl ReaderApp {
             return;
         };
         self.touch_state = None;
+        let was_panning = self.pan_active;
+        self.pan_active = false;
         if self.mode != state.mode || self.end_screen {
             return;
         }
-        self.finish_stage_gesture(
-            state.x,
-            state.y,
-            state.time,
-            state.mode,
-            touch.client_x() as f64,
-            touch.client_y() as f64,
-            true,
-        );
+        if now < self.pinch_cooldown_until_ms {
+            return;
+        }
+        let end_x = touch.client_x() as f64;
+        let end_y = touch.client_y() as f64;
+        let prev_hidden = self.chrome_hidden;
+        if self.is_phone_touch()
+            && self.mode == Mode::Single
+            && !self.is_flow_layout()
+            && self.zoom_scale > 1.01
+        {
+            if !was_panning {
+                let dt = now - state.time;
+                if (end_x - state.x).abs() < 10.0
+                    && (end_y - state.y).abs() < 10.0
+                    && dt < 500.0
+                    && !self.close_sheet_on_stage_tap()
+                {
+                    self.toggle_chrome_from_tap();
+                }
+            }
+            if prev_hidden && !self.chrome_hidden && ev.cancelable() {
+                ev.prevent_default();
+            }
+            return;
+        }
+        self.finish_stage_gesture(state.x, state.y, state.time, state.mode, end_x, end_y, true);
+        if prev_hidden && !self.chrome_hidden && ev.cancelable() {
+            ev.prevent_default();
+        }
     }
 
     pub fn on_stage_touch_cancel(&mut self, ev: &web_sys::TouchEvent) {
         self.touch_state = None;
+        self.pan_active = false;
+        if self.pinch_start_dist > 0.0 {
+            self.pinch_cooldown_until_ms = js_sys::Date::now() + 180.0;
+            self.pinch_start_dist = 0.0;
+        }
         if ev.touches().length() == 0 {
             self.touch_multi = false;
         }
@@ -986,7 +1269,8 @@ impl ReaderApp {
             }
             return;
         }
-        let horizontal_pan_locked = self.mode == Mode::Single && self.fit == Fit::Original;
+        let eff_fit = self.effective_fit();
+        let horizontal_pan_locked = self.mode == Mode::Single && eff_fit == Fit::Original;
         if !horizontal_pan_locked
             && dx.abs() >= SWIPE_MIN_DX
             && dx.abs() > dy.abs() * SWIPE_AXIS_RATIO
@@ -1010,8 +1294,7 @@ impl ReaderApp {
             && !self.is_flow_layout()
             && !self.chrome_pinned_open()
             && !(self.comments_open && self.is_sheet_layout())
-            && ((self.mode == Mode::Single && self.fit == Fit::Height)
-                || self.mode == Mode::Double);
+            && ((self.mode == Mode::Single && eff_fit == Fit::Height) || self.mode == Mode::Double);
         if can_vertical_chrome_swipe
             && start_y >= CHROME_SWIPE_TOP_SAFE_PX
             && dy.abs() >= CHROME_SWIPE_MIN_DY
@@ -1077,6 +1360,9 @@ impl ReaderApp {
     pub(crate) fn set_chrome_hidden_from_gesture(&mut self, hidden: bool) {
         if !self.is_chrome_overlay() || self.chrome_pinned_open() {
             return;
+        }
+        if !hidden && self.chrome_hidden && self.is_touch_ui() {
+            self.chrome_revealed_at_ms = js_sys::Date::now();
         }
         self.chrome_timer = None;
         self.chrome_pointer_in_zone = false;
@@ -1314,7 +1600,7 @@ impl ReaderApp {
     }
 
     pub fn on_horiz_slider_down(&mut self, ev: &PointerEvent) {
-        if self.mode != Mode::Single || self.fit != Fit::Original {
+        if self.mode != Mode::Single || self.effective_fit() != Fit::Original {
             return;
         }
         if ev.button() != 0 {
@@ -1326,7 +1612,10 @@ impl ReaderApp {
     }
 
     pub fn on_horiz_slider_move(&mut self, ev: &PointerEvent) {
-        if !self.slider_dragging || self.mode != Mode::Single || self.fit != Fit::Original {
+        if !self.slider_dragging
+            || self.mode != Mode::Single
+            || self.effective_fit() != Fit::Original
+        {
             return;
         }
         self.seek_horiz_from_pointer(ev.client_x() as f64);
@@ -1574,13 +1863,22 @@ impl ReaderApp {
             return;
         } else if self.mode == Mode::Single {
             let state = self.flow_scroll_state();
+            let eff_fit = self.effective_fit();
+            self.active_single_viewport()
+                .set_class_name(&format!("single-viewport {}", eff_fit.css()));
+            if !self.is_phone_touch() {
+                self.reset_zoom();
+            } else if self.zoom_scale > 1.01 {
+                self.clamp_zoom_translation();
+                self.apply_zoom_transform();
+            }
             self.refresh_shell_classes();
             if let Some(st) = state {
                 if st.reading_comments {
                     self.restore_flow_anchor(st);
                 }
             }
-            if self.fit == Fit::Original {
+            if eff_fit == Fit::Original {
                 let viewport = self.active_single_viewport();
                 let max_left = viewport
                     .scroll_width()
@@ -1589,7 +1887,7 @@ impl ReaderApp {
                 if left > max_left {
                     viewport.set_scroll_left(max_left);
                 }
-            } else if self.fit == Fit::Width {
+            } else if eff_fit == Fit::Width {
                 self.active_single_viewport().set_scroll_left(0);
                 self.update_horiz_slider();
             }
@@ -1603,7 +1901,10 @@ impl ReaderApp {
                 self.scroll_feed_to_page(self.current_page);
             }
             self.process_feed_scroll();
+        } else {
+            self.refresh_shell_classes();
         }
+        self.refresh_fullscreen_ui();
         if was_narrow != self.is_narrow() {
             if !self.is_sheet_layout() {
                 self.cancel_sheet_anim();
@@ -1625,7 +1926,7 @@ impl ReaderApp {
         self.fit = fit;
         self.persist();
         self.active_single_viewport()
-            .set_class_name(&format!("single-viewport {}", self.fit.css()));
+            .set_class_name(&format!("single-viewport {}", self.effective_fit().css()));
         if self.mode == Mode::Single {
             self.render_single();
             if let Some(st) = state {

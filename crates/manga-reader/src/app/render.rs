@@ -70,6 +70,15 @@ impl ReaderApp {
         if self.is_touch_ui() {
             cls.push_str(" is-touch");
         }
+        if self.is_phone_touch() {
+            cls.push_str(" is-phone");
+        }
+        if self.is_tablet_landscape() {
+            cls.push_str(" is-tablet-landscape");
+        }
+        if self.zoom_scale > 1.01 {
+            cls.push_str(" is-zoomed");
+        }
         self.dom.app.set_class_name(&cls);
         let _ = self.root.set_attribute("data-theme", self.theme.css());
         self.apply_appearance();
@@ -201,6 +210,14 @@ impl ReaderApp {
         );
     }
 
+    pub fn effective_fit(&self) -> Fit {
+        if self.is_phone_touch() {
+            Fit::Height
+        } else {
+            self.fit
+        }
+    }
+
     pub fn refresh_controls(&mut self) {
         let hide_double = self.is_touch_ui() || !self.can_use_double();
         for (mode, btn) in &self.dom.mode_btns {
@@ -208,6 +225,13 @@ impl ReaderApp {
                 || (hide_double && self.mode == Mode::Double && *mode == Mode::Single);
             set_pressed(btn, active);
         }
+        let active_seg = if self.mode == Mode::Feed {
+            "feed"
+        } else {
+            "single"
+        };
+        let _ = self.dom.mode_seg.set_attribute("data-active", active_seg);
+        self.refresh_fullscreen_ui();
         for (fit, btn) in &self.dom.fit_btns {
             set_pressed(btn, *fit == self.fit);
         }
@@ -483,6 +507,9 @@ impl ReaderApp {
         if !self.is_chrome_overlay() {
             return;
         }
+        if self.chrome_hidden {
+            self.chrome_revealed_at_ms = js_sys::Date::now();
+        }
         self.chrome_timer = None;
         self.chrome_hidden = false;
         self.chrome_token = self.chrome_token.wrapping_add(1);
@@ -535,7 +562,8 @@ impl ReaderApp {
         let image = &self.dom.single_imgs[idx];
         let url = self.page_urls[page_index].clone();
         let title = self.page_title(page_index);
-        viewport.set_class_name(&format!("single-viewport {}", self.fit.css()));
+        let eff_fit = self.effective_fit();
+        viewport.set_class_name(&format!("single-viewport {}", eff_fit.css()));
         set_class(image, "errored", false);
         image.set_alt(&title);
         let _ = image.set_attribute("title", &title);
@@ -548,7 +576,7 @@ impl ReaderApp {
                 _ => None,
             });
         let img_style = image.style();
-        match self.fit {
+        match eff_fit {
             Fit::Original => {
                 if let Some((width, height)) = dims {
                     let _ = img_style.set_property("width", &format!("{width}px"));
@@ -583,6 +611,7 @@ impl ReaderApp {
             return;
         }
         self.current_page = self.current_page.min(total - 1);
+        self.reset_zoom();
         self.cancel_single_animation();
         let token = self.single_anim_token;
         let active = self.single_active.min(self.dom.single_layers.len() - 1);
@@ -625,7 +654,7 @@ impl ReaderApp {
                 };
             });
         }
-        if self.fit == Fit::Original {
+        if self.effective_fit() == Fit::Original {
             self.on_single_image_loaded(active);
         }
         self.preload_around();
@@ -636,7 +665,12 @@ impl ReaderApp {
         if total == 0 || self.dom.single_layers.len() < 2 {
             return;
         }
-        let next = self.current_page as i32 + delta;
+        let base_page = if self.single_busy {
+            self.single_pending_target
+        } else {
+            self.current_page
+        };
+        let next = base_page as i32 + delta;
         if next < 0 {
             return;
         }
@@ -661,21 +695,9 @@ impl ReaderApp {
         self.last_single_nav_ms = now;
         let old_page = self.current_page;
         self.end_screen = false;
-        self.current_page = target;
-        if old_page != target {
-            self.on_page_changed(old_page, target);
-        }
-        self.hide_chrome_on_page_turn();
-        self.preload_around();
-        if !can_animate {
-            self.cancel_single_animation();
-            self.render_single();
-            self.refresh_controls();
-            return;
-        }
         self.single_anim_token = self.single_anim_token.wrapping_add(1);
         let token = self.single_anim_token;
-        self.single_animating = true;
+        self.single_animating = can_animate;
         self.single_busy = true;
         let active = self.single_active.min(1);
         let incoming = 1 - active;
@@ -693,10 +715,15 @@ impl ReaderApp {
         set_hidden(&outgoing_layer, false);
         incoming_layer.set_class_name(&format!("single-layer offscreen-{start_side}"));
         set_hidden(&incoming_layer, false);
-        let (image, _src_changed, _ready) = self.prepare_single_layer(incoming, target);
+        let (image, src_changed, ready) = self.prepare_single_layer(incoming, target);
         self.single_pending_target = target;
         self.single_pending_delta = delta;
         self.single_pending_incoming = incoming;
+
+        if !can_animate && !src_changed && ready {
+            self.finish_single_instant(token, old_page);
+            return;
+        }
 
         let weak = self.self_ref.clone();
         spawn_local(async move {
@@ -717,12 +744,69 @@ impl ReaderApp {
                 if app.single_anim_token != token {
                     return;
                 }
-                app.finish_single_prepare(token);
+                if can_animate {
+                    app.finish_single_prepare(token, old_page);
+                } else {
+                    app.finish_single_instant(token, old_page);
+                }
             };
         });
     }
 
-    pub fn finish_single_prepare(&mut self, token: u32) {
+    fn finish_single_instant(&mut self, token: u32, old_page: usize) {
+        if self.single_anim_token != token {
+            return;
+        }
+        if self.mode != Mode::Single || self.end_screen || self.is_flow_layout() {
+            self.cancel_single_animation();
+            self.refresh_controls();
+            return;
+        }
+        let target = self.single_pending_target;
+        let incoming = self.single_pending_incoming;
+        let outgoing = 1 - incoming;
+        if target >= self.total_pages() || self.dom.single_layers.len() < 2 {
+            self.cancel_single_animation();
+            self.refresh_controls();
+            return;
+        }
+        self.reset_zoom();
+        let incoming_img = &self.dom.single_imgs[incoming];
+        if incoming_img.complete() && incoming_img.natural_width() > 0 {
+            set_class(incoming_img, "loaded", true);
+        }
+        let incoming_viewport = &self.dom.single_viewports[incoming];
+        if self.effective_fit() == Fit::Original {
+            let max_left = incoming_viewport.scroll_width() - incoming_viewport.client_width();
+            incoming_viewport.set_scroll_left((max_left.max(0) as f64 / 2.0).round() as i32);
+            incoming_viewport.set_scroll_top(0);
+        } else {
+            incoming_viewport.set_scroll_left(0);
+            incoming_viewport.set_scroll_top(0);
+        }
+        let outgoing_layer = self.dom.single_layers[outgoing].clone();
+        let incoming_layer = self.dom.single_layers[incoming].clone();
+        let _ = outgoing_layer.style().remove_property("transition");
+        let _ = incoming_layer.style().remove_property("transition");
+        outgoing_layer.set_class_name("single-layer");
+        set_hidden(&outgoing_layer, true);
+        incoming_layer.set_class_name("single-layer center");
+        set_hidden(&incoming_layer, false);
+        self.single_active = incoming;
+        self.single_listeners.clear();
+        self.single_animating = false;
+        self.single_busy = false;
+        self.current_page = target;
+        if old_page != target {
+            self.on_page_changed(old_page, target);
+        }
+        self.hide_chrome_on_page_turn();
+        self.preload_around();
+        self.refresh_controls();
+        self.update_horiz_slider();
+    }
+
+    pub fn finish_single_prepare(&mut self, token: u32, old_page: usize) {
         if self.single_anim_token != token {
             return;
         }
@@ -734,17 +818,19 @@ impl ReaderApp {
         let delta = self.single_pending_delta;
         let incoming = self.single_pending_incoming;
         let active = 1 - incoming;
-        if self.single_pending_target >= self.total_pages() || self.dom.single_layers.len() < 2 {
+        let target = self.single_pending_target;
+        if target >= self.total_pages() || self.dom.single_layers.len() < 2 {
             self.cancel_single_animation();
             self.refresh_controls();
             return;
         }
+        self.reset_zoom();
         let incoming_img = &self.dom.single_imgs[incoming];
         if incoming_img.complete() && incoming_img.natural_width() > 0 {
             set_class(incoming_img, "loaded", true);
         }
         let incoming_viewport = &self.dom.single_viewports[incoming];
-        if self.fit == Fit::Original {
+        if self.effective_fit() == Fit::Original {
             let max_left = incoming_viewport.scroll_width() - incoming_viewport.client_width();
             incoming_viewport.set_scroll_left((max_left.max(0) as f64 / 2.0).round() as i32);
             incoming_viewport.set_scroll_top(0);
@@ -766,6 +852,12 @@ impl ReaderApp {
         incoming_layer.set_class_name(&format!("single-layer offscreen-{start_side}"));
         let _ = outgoing_layer.offset_width();
         let _ = incoming_layer.offset_width();
+        self.current_page = target;
+        if old_page != target {
+            self.on_page_changed(old_page, target);
+        }
+        self.hide_chrome_on_page_turn();
+        self.preload_around();
         let weak = self.self_ref.clone();
         let outgoing_for_raf = outgoing_layer.clone();
         let incoming_for_raf = incoming_layer.clone();
@@ -880,12 +972,12 @@ impl ReaderApp {
             return;
         }
         set_class(&self.dom.single_imgs[layer_idx], "loaded", true);
-        if self.fit == Fit::Original {
+        if self.effective_fit() == Fit::Original {
             let viewport = &self.dom.single_viewports[layer_idx];
             let max_left = viewport.scroll_width() - viewport.client_width();
             viewport.set_scroll_left((max_left.max(0) as f64 / 2.0).round() as i32);
             viewport.set_scroll_top(0);
-        } else if self.fit == Fit::Width {
+        } else if self.effective_fit() == Fit::Width {
             let viewport = &self.dom.single_viewports[layer_idx];
             viewport.set_scroll_left(0);
             viewport.set_scroll_top(0);
@@ -1242,6 +1334,13 @@ impl ReaderApp {
             }
             let image = img("mrv-preload");
             image.set_src(&self.page_urls[idx]);
+            let img_for_decode = image.clone();
+            spawn_local(async move {
+                wait_image_loaded(&img_for_decode).await;
+                if img_for_decode.complete() && img_for_decode.natural_width() > 0 {
+                    let _ = JsFuture::from(img_for_decode.decode()).await;
+                }
+            });
             self.preload_imgs.insert(idx, image);
         }
     }
@@ -1249,7 +1348,7 @@ impl ReaderApp {
     pub fn update_horiz_slider(&self) {
         let viewport = self.active_single_viewport();
         let show = self.mode == Mode::Single
-            && self.fit == Fit::Original
+            && self.effective_fit() == Fit::Original
             && !self.single_animating
             && viewport.scroll_width() > viewport.client_width();
         set_hidden(&self.dom.horiz_progress, !show);
@@ -1273,14 +1372,19 @@ impl ReaderApp {
     }
 
     pub fn on_single_hscroll(&mut self, layer_idx: usize) {
-        if layer_idx == self.single_active && self.mode == Mode::Single && self.fit == Fit::Original
+        if layer_idx == self.single_active
+            && self.mode == Mode::Single
+            && self.effective_fit() == Fit::Original
         {
             self.update_horiz_slider();
         }
     }
 
     pub fn on_single_flow_wheel(&mut self, ev: &web_sys::WheelEvent) {
-        if self.mode != Mode::Single || self.fit != Fit::Original || !self.is_flow_layout() {
+        if self.mode != Mode::Single
+            || self.effective_fit() != Fit::Original
+            || !self.is_flow_layout()
+        {
             return;
         }
         let abs_dy = ev.delta_y().abs();

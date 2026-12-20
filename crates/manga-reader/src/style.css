@@ -33,11 +33,22 @@ button {
   background: none;
   padding: 0;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
 a {
   color: inherit;
   text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+a,
+input,
+select,
+textarea,
+[role="button"] {
+  -webkit-tap-highlight-color: transparent;
 }
 
 .ic {
@@ -1804,10 +1815,10 @@ a {
   right: 0;
   left: 0;
   z-index: 50;
-  background: var(--chrome-bg);
+  background: color-mix(in srgb, var(--panel) 95%, transparent);
   border-bottom: 1px solid var(--border);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
-  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
   opacity: 1;
   transform: translate3d(0, 0, 0);
   /* Появление — быстрое и отзывчивое */
@@ -1818,7 +1829,7 @@ a {
 }
 
 .mr-app.has-stage-bg.chrome-overlay .mr-top {
-  background: color-mix(in srgb, var(--panel) 84%, transparent);
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
 }
 
 .chrome-overlay.chrome-hidden .mr-top {
@@ -1870,8 +1881,56 @@ a {
   display: none;
 }
 
+.mr-app.is-touch .mode-seg {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0;
+  isolation: isolate;
+}
+
+.mr-app.is-touch .mode-seg::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / 2);
+  border-radius: 9px;
+  background: var(--panel-solid);
+  box-shadow: var(--shadow-sm);
+  transform: translateX(0);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.mr-app.is-touch .mode-seg[data-active="single"]::before {
+  transform: translateX(100%);
+}
+
 .mr-app.is-touch .mode-seg .seg-btn {
+  position: relative;
+  z-index: 1;
   padding: 7px 14px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.mr-app.is-phone .fit-seg {
+  display: none;
+}
+
+.mr-app.is-phone .fit-height .single-canvas {
+  padding: 2px 0;
+}
+
+.mr-app.is-tablet-landscape .mode-seg {
+  display: none;
+}
+
+.mr-app.is-zoomed .single-img {
+  will-change: transform;
 }
 
 @media (hover: none), (pointer: coarse) {
@@ -3464,6 +3523,7 @@ a {
 
   .chrome-overlay .mr-top,
   .chrome-overlay.chrome-hidden .mr-top,
+  .mr-app.is-touch .mode-seg::before,
   .comments-panel,
   .progress-track,
   .mr-app::before {

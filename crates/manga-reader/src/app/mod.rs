@@ -502,6 +502,7 @@ pub struct FlowScrollState {
 
 pub struct DomRefs {
     pub app: HtmlElement,
+    pub top: HtmlElement,
     pub main: HtmlElement,
     pub comments_panel: HtmlElement,
     pub chapters_toggle: HtmlElement,
@@ -517,10 +518,12 @@ pub struct DomRefs {
     pub series: HtmlElement,
     pub chapter_title: HtmlElement,
     pub progress_fill: HtmlElement,
+    pub mode_seg: HtmlElement,
     pub mode_btns: Vec<(Mode, HtmlElement)>,
     pub fit_btns: Vec<(Fit, HtmlElement)>,
     pub comments_toggle: HtmlElement,
     pub comments_badge: HtmlElement,
+    pub fullscreen_btn: HtmlElement,
     pub settings_toggle: HtmlElement,
     pub settings_wrap: HtmlElement,
     pub settings_pop: HtmlElement,
@@ -724,6 +727,7 @@ pub struct ReaderApp {
     pub chrome_pointer_in_zone: bool,
     pub last_pointer_touch: bool,
     pub chrome_hidden: bool,
+    pub chrome_revealed_at_ms: f64,
     pub chrome_token: u32,
     pub page_jump_open: bool,
     pub settings_appearance: bool,
@@ -746,6 +750,19 @@ pub struct ReaderApp {
     pub touch_state: Option<TouchState>,
     pub touch_multi: bool,
     pub last_touch_start_ms: f64,
+    pub zoom_scale: f64,
+    pub zoom_tx: f64,
+    pub zoom_ty: f64,
+    pub pinch_start_dist: f64,
+    pub pinch_start_scale: f64,
+    pub pinch_start_tx: f64,
+    pub pinch_start_ty: f64,
+    pub pinch_start_mid_x: f64,
+    pub pinch_start_mid_y: f64,
+    pub pan_active: bool,
+    pub pan_last_x: f64,
+    pub pan_last_y: f64,
+    pub pinch_cooldown_until_ms: f64,
     pub sheet_drag: Option<SheetDrag>,
     pub sheet_token: u32,
     pub slider_dragging: bool,
@@ -997,6 +1014,7 @@ impl ReaderApp {
             chrome_pointer_in_zone: false,
             last_pointer_touch: false,
             chrome_hidden: false,
+            chrome_revealed_at_ms: 0.0,
             chrome_token: 0,
             page_jump_open: false,
             settings_appearance: false,
@@ -1017,6 +1035,19 @@ impl ReaderApp {
             touch_state: None,
             touch_multi: false,
             last_touch_start_ms: 0.0,
+            zoom_scale: 1.0,
+            zoom_tx: 0.0,
+            zoom_ty: 0.0,
+            pinch_start_dist: 0.0,
+            pinch_start_scale: 1.0,
+            pinch_start_tx: 0.0,
+            pinch_start_ty: 0.0,
+            pinch_start_mid_x: 0.0,
+            pinch_start_mid_y: 0.0,
+            pan_active: false,
+            pan_last_x: 0.0,
+            pan_last_y: 0.0,
+            pinch_cooldown_until_ms: 0.0,
             sheet_drag: None,
             sheet_token: 0,
             slider_dragging: false,
@@ -1687,6 +1718,7 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
       </div>
       <div class="tb-right">
         <button type="button" class="icon-btn comments-toggle" title="Комментарии" aria-label="Комментарии">{i_msg}<span class="comments-badge" hidden>0</span></button>
+        <button type="button" class="icon-btn fullscreen-toggle" title="На весь экран" aria-label="На весь экран" aria-pressed="false" hidden>{i_max}</button>
         <div class="settings-wrap">
           <button type="button" class="icon-btn settings-toggle" title="Настройки" aria-label="Настройки">{i_settings}</button>
           <div class="settings-pop" hidden>
@@ -1909,11 +1941,13 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
         i_arrow = icons::icon("arrow-right"),
         i_send = icons::icon("send"),
         i_gear = icons::icon("gear"),
+        i_max = icons::icon("maximize"),
         presets = presets_html,
     );
     root.set_inner_html(&html);
 
     let app = qs::<HtmlElement>(root, ".mr-app");
+    let top = qs::<HtmlElement>(root, ".mr-top");
     let main = qs::<HtmlElement>(root, ".mr-main");
     let comments_panel = qs::<HtmlElement>(root, ".comments-panel");
     let chapters_toggle = qs::<HtmlElement>(root, ".chapters-toggle");
@@ -1929,6 +1963,8 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
     let series = qs::<HtmlElement>(root, ".series");
     let chapter_title = qs::<HtmlElement>(root, ".chapter-title");
     let progress_fill = qs::<HtmlElement>(root, ".progress-fill");
+    let mode_seg = qs::<HtmlElement>(root, ".mode-seg");
+    let fullscreen_btn = qs::<HtmlElement>(root, ".fullscreen-toggle");
     let mode_btns = vec![
         (Mode::Feed, qs::<HtmlElement>(root, "[data-mode=\"feed\"]")),
         (
@@ -2119,6 +2155,7 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
 
     DomRefs {
         app,
+        top,
         main,
         comments_panel,
         chapters_toggle,
@@ -2134,10 +2171,12 @@ fn build_dom(root: &HtmlElement, home_url: Option<&str>) -> DomRefs {
         series,
         chapter_title,
         progress_fill,
+        mode_seg,
         mode_btns,
         fit_btns,
         comments_toggle,
         comments_badge,
+        fullscreen_btn,
         settings_toggle,
         settings_wrap,
         settings_pop,
@@ -2357,6 +2396,8 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
         let app = rc.borrow();
         EventRefs {
             app: app.dom.app.clone(),
+            top: app.dom.top.clone(),
+            fullscreen_btn: app.dom.fullscreen_btn.clone(),
             chapters_toggle: app.dom.chapters_toggle.clone(),
             chapters_close: app.dom.chapters_close.clone(),
             chapters_scrim: app.dom.chapters_scrim.clone(),
@@ -2994,7 +3035,7 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
         }
         {
             let rc = rc.clone();
-            listeners.push(view, "touchend", move |ev: web_sys::TouchEvent| {
+            listeners.push_non_passive(view, "touchend", move |ev: web_sys::TouchEvent| {
                 if let Ok(mut app) = rc.try_borrow_mut() {
                     app.on_stage_touch_end(&ev);
                 }
@@ -3019,6 +3060,44 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
     }
     {
         let rc = rc.clone();
+        let top_el = refs.top.clone();
+        listeners.push_capture(&top_el, "click", move |ev: web_sys::MouseEvent| {
+            if let Ok(app) = rc.try_borrow() {
+                if app.should_block_ghost_chrome_click() {
+                    ev.prevent_default();
+                    ev.stop_propagation();
+                }
+            }
+        });
+    }
+    {
+        let rc = rc.clone();
+        listeners.push(
+            &refs.fullscreen_btn,
+            "click",
+            move |_ev: web_sys::MouseEvent| {
+                if let Ok(mut app) = rc.try_borrow_mut() {
+                    app.toggle_fullscreen();
+                }
+            },
+        );
+    }
+    {
+        let rc = rc.clone();
+        let doc_obj = document();
+        let doc_target: &EventTarget = doc_obj.unchecked_ref();
+        listeners.push(
+            doc_target,
+            "fullscreenchange",
+            move |_ev: web_sys::Event| {
+                if let Ok(app) = rc.try_borrow() {
+                    app.refresh_fullscreen_ui();
+                }
+            },
+        );
+    }
+    {
+        let rc = rc.clone();
         let win_obj = dom::window();
         let win: &EventTarget = win_obj.unchecked_ref();
         listeners.push(win, "resize", move |_ev: web_sys::Event| {
@@ -3030,6 +3109,8 @@ fn attach_events(rc: &Rc<RefCell<ReaderApp>>) -> ListenerSet {
 
 struct EventRefs {
     app: HtmlElement,
+    top: HtmlElement,
+    fullscreen_btn: HtmlElement,
     chapters_toggle: HtmlElement,
     chapters_close: HtmlElement,
     chapters_scrim: HtmlElement,
